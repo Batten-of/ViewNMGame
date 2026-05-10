@@ -1,8 +1,41 @@
 # ViewNMGame
 
+<div align="center">
+  <img src="docs/ViewNMGameBanner.png" alt="ViewNMGame Banner" />
+</div>
+
+<br>
+
+<div align="center">
+
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/Batten-of/ViewNMGame/releases/tag/v0.1.0)
+[![Platform](https://img.shields.io/badge/platform-Windows-blue)](https://github.com/Batten-of/ViewNMGame/releases)
+[![License](https://img.shields.io/badge/license-Proprietary-red)]()
+
+</div>
+
+<br>
+
+<div align="center">
+  <a href="https://github.com/Batten-of/ViewNMGame/releases/download/v0.1.0/viewgame_0.1.0_x64-setup.exe">
+    <img src="https://img.shields.io/badge/⬇%20下载安装包-Windows%20x64-brightgreen?style=for-the-badge" alt="Download" />
+  </a>
+</div>
+
+<br>
+
 ViewNMGame 是一个基于 Tauri 2 + Vue 3 开发的 Minecraft 启动器，集成了版本管理、模组下载、光影/资源包安装、整合包导入、皮肤管理、JDK 自动配置与 JVM 性能调优等一站式功能。
 
 数据源对接 Mojang 官方 API、Modrinth 及 BMCLAPI 镜像，保障下载速度和可用性。
+
+> [!WARNING]
+> 当前版本为先锋测试 A 测，仅限个人测试使用，**禁止对外传播**。
+
+## 界面预览
+
+<div align="center">
+  <img src="docs/ViewNMICON.png" alt="ViewNMGame Icon" width="256" />
+</div>
 
 ## 技术栈
 
