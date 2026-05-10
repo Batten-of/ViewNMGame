@@ -1,0 +1,234 @@
+<script setup>
+import { ref, computed, onMounted } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+import { useRouter } from "vue-router";
+import { useAppStore } from "../stores/index";
+import {
+  PuzzlePieceIcon, CubeIcon, ArchiveBoxIcon, PaintBrushIcon,
+  ClipboardDocumentListIcon, PlayIcon, SparklesIcon,
+  ClockIcon, ArrowRightIcon,
+} from "@heroicons/vue/24/outline";
+
+const store = useAppStore();
+const router = useRouter();
+
+// 热门模组（Modrinth API）
+const hotMods = ref([]);
+const loadingMods = ref(true);
+
+// 已安装版本（用于快速启动）
+const installedVersions = ref([]);
+const lastPlayedVersion = ref("");
+
+// 最新 Minecraft 版本
+const latestRelease = ref("");
+const latestSnapshot = ref("");
+
+function formatDownloads(count) {
+  if (count >= 1000000) return (count / 1000000).toFixed(1) + "M";
+  if (count >= 1000) return (count / 1000).toFixed(0) + "k";
+  return String(count);
+}
+
+const quickEntries = [
+  { name: "游戏管理", path: "/games", icon: PuzzlePieceIcon, desc: "下载与管理游戏版本", color: "#3b82f6" },
+  { name: "模组安装", path: "/mods", icon: CubeIcon, desc: "搜索并安装模组", color: "#22c55e" },
+  { name: "组合包安装", path: "/packs", icon: ArchiveBoxIcon, desc: "导入整合包", color: "#a855f7" },
+  { name: "皮肤设置", path: "/skins", icon: PaintBrushIcon, desc: "管理本地皮肤", color: "#f43f5e" },
+  { name: "日志查看", path: "/logs", icon: ClipboardDocumentListIcon, desc: "查看运行日志", color: "#f59e0b" },
+];
+
+async function quickLaunch() {
+  if (!lastPlayedVersion.value || store.gameRunning) return;
+  store.setSelectedVersion(lastPlayedVersion.value);
+  try {
+    const installDir = await invoke("get_default_install_dir");
+    const cfg = await invoke("get_config", { appDir: installDir });
+    const result = await invoke("launch_minecraft", {
+      versionId: lastPlayedVersion.value, installDir,
+      javaPath: cfg.java_path || "", memoryMb: cfg.memory_mb || 2048,
+      jvmArgs: cfg.jvm_args || "",
+      launchPreset: cfg.launch_preset || "high_quality",
+    });
+    if (result.success) { store.setGameRunning(true); store.toastSuccess(`Minecraft ${lastPlayedVersion.value} 已启动`); }
+    else store.toastError("启动失败: " + result.message);
+  } catch (e) { store.toastError("启动异常: " + e); }
+}
+
+onMounted(async () => {
+  // 并行加载
+  try {
+    const installDir = await invoke("get_default_install_dir");
+
+    // 已安装版本
+    try {
+      const items = await invoke("get_downloaded_items", { installDir });
+      installedVersions.value = items || [];
+      // 读取上次游玩版本
+      const cfg = await invoke("get_config", { appDir: installDir });
+      lastPlayedVersion.value = cfg.last_played_version || (items.length > 0 ? items[0].name : "");
+    } catch (_) {}
+
+    // 最新版本
+    try {
+      const manifest = await invoke("fetch_version_manifest");
+      if (manifest?.versions) {
+        const releases = manifest.versions.filter(v => v.type === "release");
+        if (releases.length > 0) latestRelease.value = releases[0].id;
+        const snapshots = manifest.versions.filter(v => v.type === "snapshot");
+        if (snapshots.length > 0) latestSnapshot.value = snapshots[0].id;
+      }
+    } catch (_) {}
+
+    // 热门模组
+    try {
+      const resp = await invoke("search_mods", {
+        searchFilter: null, gameVersion: null, categorySlug: null, offset: 0,
+      });
+      hotMods.value = (resp.results || []).slice(0, 6);
+    } catch (_) {}
+  } catch (_) {}
+  loadingMods.value = false;
+});
+</script>
+
+<template>
+  <div class="p-6 space-y-6">
+
+    <!-- Banner -->
+    <div class="relative h-48 overflow-hidden rounded-2xl bg-gradient-to-r from-gray-900 via-gray-800 to-gray-900">
+      <img src="/banner.png" alt="Banner" class="absolute inset-0 h-full w-full object-cover opacity-60" />
+      <div class="absolute inset-0 bg-gradient-to-r from-black/60 to-transparent"></div>
+      <div class="relative z-10 flex h-full flex-col justify-center px-6">
+        <h1 class="text-2xl font-bold text-white tracking-tight">ViewNMGame</h1>
+        <p class="mt-1 text-sm text-gray-300">全新的 Minecraft 游戏启动与管理体验</p>
+      </div>
+    </div>
+
+    <!-- 三卡片：快速启动 / 最新版本 / 继续游戏 -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <!-- 快速启动 -->
+      <div
+        class="group relative rounded-2xl p-5 cursor-pointer transition-all duration-300 hover:scale-[1.02]"
+        :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }"
+        @click="quickLaunch"
+      >
+        <div class="flex items-start justify-between">
+          <div class="h-10 w-10 rounded-xl flex items-center justify-center"
+            :style="{ background: store.gameRunning ? '#ef444433' : '#22c55e33' }">
+            <PlayIcon class="h-5 w-5" :style="{ color: store.gameRunning ? '#ef4444' : '#22c55e' }" />
+          </div>
+          <ArrowRightIcon class="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" :style="{ color: 'var(--text-muted)' }" />
+        </div>
+        <h3 class="mt-3 text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">快速启动</h3>
+        <p class="mt-1 text-xs" :style="{ color: 'var(--text-muted)' }">
+          <template v-if="store.gameRunning">游戏运行中</template>
+          <template v-else-if="lastPlayedVersion">{{ lastPlayedVersion }}</template>
+          <template v-else>暂无已安装版本</template>
+        </p>
+      </div>
+
+      <!-- 最新版本 -->
+      <div
+        class="rounded-2xl p-5 transition-all duration-300 hover:scale-[1.02]"
+        :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }">
+        <div class="flex items-start justify-between">
+          <div class="h-10 w-10 rounded-xl flex items-center justify-center" :style="{ background: '#3b82f633' }">
+            <SparklesIcon class="h-5 w-5" style="color: #3b82f6" />
+          </div>
+          <router-link to="/games" class="text-xs hover:underline" :style="{ color: 'var(--accent-400)' }">前往下载 →</router-link>
+        </div>
+        <h3 class="mt-3 text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">最新版本</h3>
+        <p class="mt-1 text-xs" :style="{ color: 'var(--text-muted)' }">
+          <template v-if="latestRelease">Minecraft {{ latestRelease }} (正式版)</template>
+          <template v-else>加载中...</template>
+        </p>
+        <p v-if="latestSnapshot" class="mt-0.5 text-xs" :style="{ color: 'var(--text-muted)', opacity: 0.7 }">
+          最新快照: {{ latestSnapshot }}
+        </p>
+      </div>
+
+      <!-- 最近游玩 -->
+      <div
+        class="rounded-2xl p-5 transition-all duration-300 hover:scale-[1.02]"
+        :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }">
+        <div class="h-10 w-10 rounded-xl flex items-center justify-center" :style="{ background: '#a855f733' }">
+          <ClockIcon class="h-5 w-5" style="color: #a855f7" />
+        </div>
+        <h3 class="mt-3 text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">已安装版本</h3>
+        <p class="mt-1 text-xs" :style="{ color: 'var(--text-muted)' }">
+          <template v-if="installedVersions.length">{{ installedVersions.length }} 个版本已就绪</template>
+          <template v-else>暂无</template>
+        </p>
+        <div v-if="installedVersions.length" class="mt-2 flex flex-wrap gap-1">
+          <span v-for="v in installedVersions.slice(0,3)" :key="v.name"
+            class="rounded-md px-2 py-0.5 text-xs font-mono"
+            :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">{{ v.name }}</span>
+          <span v-if="installedVersions.length > 3" class="text-xs" :style="{ color: 'var(--text-muted)' }">+{{ installedVersions.length - 3 }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 快捷入口 -->
+    <div>
+      <h2 class="mb-4 text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--text-muted)' }">快捷入口</h2>
+      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+        <router-link
+          v-for="item in quickEntries"
+          :key="item.path"
+          :to="item.path"
+          class="group flex flex-col items-center gap-2 rounded-xl p-4 text-center transition-all duration-200 hover:-translate-y-0.5"
+          :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }"
+        >
+          <div class="h-10 w-10 rounded-lg flex items-center justify-center transition-colors"
+            :style="{ background: item.color + '18' }">
+            <component :is="item.icon" class="h-5 w-5" :style="{ color: item.color }" />
+          </div>
+          <span class="text-sm font-medium" :style="{ color: 'var(--text-secondary)' }">{{ item.name }}</span>
+        </router-link>
+      </div>
+    </div>
+
+    <!-- 热门模组推荐 -->
+    <div>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--text-muted)' }">热门模组</h2>
+        <router-link to="/mods" class="text-xs hover:underline" :style="{ color: 'var(--accent-400)' }">查看全部 →</router-link>
+      </div>
+
+      <div v-if="loadingMods" class="flex justify-center py-8">
+        <div class="h-6 w-6 animate-spin rounded-full border-2" :style="{ borderColor: 'var(--bg-tertiary)', borderTopColor: 'var(--accent-500)' }"></div>
+      </div>
+
+      <div v-else-if="!hotMods.length" class="rounded-xl p-6 text-center text-sm" :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }">
+        暂无数据，请检查网络连接
+      </div>
+
+      <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div
+          v-for="mod in hotMods"
+          :key="mod.id"
+          class="flex gap-3 rounded-xl p-4 transition-all duration-200 hover:-translate-y-0.5 cursor-pointer"
+          :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }"
+          @click="router.push('/mods')"
+        >
+          <img
+            v-if="mod.logo_url"
+            :src="mod.logo_url" :alt="mod.name"
+            class="h-14 w-14 flex-shrink-0 rounded-xl object-cover"
+            @error="$event.target.style.display='none'"
+          />
+          <div v-else class="h-14 w-14 flex-shrink-0 rounded-xl flex items-center justify-center text-xl"
+            :style="{ background: 'var(--bg-tertiary)' }">📦</div>
+          <div class="min-w-0 flex-1">
+            <h3 class="truncate text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">{{ mod.name }}</h3>
+            <p class="truncate text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">
+              {{ mod.author }} · {{ formatDownloads(mod.downloads_count) }} 下载
+            </p>
+            <p class="mt-1.5 line-clamp-2 text-xs leading-relaxed" :style="{ color: 'var(--text-muted)', opacity: 0.7 }">{{ mod.summary }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

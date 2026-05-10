@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+/* ===== 全局主题变量 ===== */
+:root {
+  /* 基础色 */
+  --bg-primary: #111827;
+  --bg-secondary: #1f2937;
+  --bg-tertiary: #374151;
+  --text-primary: #f3f4f6;
+  --text-secondary: #d1d5db;
+  --text-muted: #9ca3af;
+  --border-color: #374151;
+
+  /* 强调色（可换） */
+  --accent-50: #eff6ff;
+  --accent-100: #dbeafe;
+  --accent-200: #bfdbfe;
+  --accent-300: #93c5fd;
+  --accent-400: #60a5fa;
+  --accent-500: #3b82f6;
+  --accent-600: #2563eb;
+  --accent-700: #1d4ed8;
+  --accent-800: #1e40af;
+  --accent-900: #1e3a8a;
+
+  /* 语义色 */
+  --success: #22c55e;
+  --warning: #eab308;
+  --danger: #ef4444;
+  --info: #3b82f6;
+}
+
+/* ===== 强调色主题 ===== */
+.theme-blue {
+  --accent-50: #eff6ff; --accent-100: #dbeafe; --accent-200: #bfdbfe;
+  --accent-300: #93c5fd; --accent-400: #60a5fa; --accent-500: #3b82f6;
+  --accent-600: #2563eb; --accent-700: #1d4ed8; --accent-800: #1e40af; --accent-900: #1e3a8a;
+}
+.theme-green {
+  --accent-50: #f0fdf4; --accent-100: #dcfce7; --accent-200: #bbf7d0;
+  --accent-300: #86efac; --accent-400: #4ade80; --accent-500: #22c55e;
+  --accent-600: #16a34a; --accent-700: #15803d; --accent-800: #166534; --accent-900: #14532d;
+}
+.theme-purple {
+  --accent-50: #faf5ff; --accent-100: #f3e8ff; --accent-200: #e9d5ff;
+  --accent-300: #d8b4fe; --accent-400: #c084fc; --accent-500: #a855f7;
+  --accent-600: #9333ea; --accent-700: #7e22ce; --accent-800: #6b21a8; --accent-900: #581c87;
+}
+.theme-rose {
+  --accent-50: #fff1f2; --accent-100: #ffe4e6; --accent-200: #fecdd3;
+  --accent-300: #fda4af; --accent-400: #fb7185; --accent-500: #f43f5e;
+  --accent-600: #e11d48; --accent-700: #be123c; --accent-800: #9f1239; --accent-900: #881337;
+}
+.theme-amber {
+  --accent-50: #fffbeb; --accent-100: #fef3c7; --accent-200: #fde68a;
+  --accent-300: #fcd34d; --accent-400: #fbbf24; --accent-500: #f59e0b;
+  --accent-600: #d97706; --accent-700: #b45309; --accent-800: #92400e; --accent-900: #78350f;
+}
+.theme-cyan {
+  --accent-50: #ecfeff; --accent-100: #cffafe; --accent-200: #a5f3fc;
+  --accent-300: #67e8f9; --accent-400: #22d3ee; --accent-500: #06b6d4;
+  --accent-600: #0891b2; --accent-700: #0e7490; --accent-800: #155e75; --accent-900: #164e63;
+}
+
+/* ===== 全局样式 ===== */
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--bg-tertiary); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #4b5563; }
+
+/* accent 工具类 */
+.accent-bg { background-color: var(--accent-600); }
+.accent-bg-hover:hover { background-color: var(--accent-700); }
+.accent-text { color: var(--accent-400); }
+.accent-border { border-color: var(--accent-600); }
+.accent-ring:focus { ring-color: var(--accent-500); }
