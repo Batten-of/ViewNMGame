@@ -6,6 +6,7 @@ export default defineConfig({
   description: "全功能 Minecraft 启动器 — Tauri 2 + Vue 3，版本管理、模组安装、光影/资源包、JVM 性能调优",
 
   base: "/ViewNMGame/",
+  outDir: "../docs",
 
   head: [
     ["link", { rel: "icon", href: "/logo.ico" }],
