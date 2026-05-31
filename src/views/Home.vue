@@ -6,7 +6,7 @@ import { useAppStore } from "../stores/index";
 import {
   PuzzlePieceIcon, CubeIcon, ArchiveBoxIcon, PaintBrushIcon,
   ClipboardDocumentListIcon, PlayIcon, SparklesIcon,
-  ClockIcon, ArrowRightIcon,
+  ClockIcon, ArrowRightIcon, ArrowDownTrayIcon,
 } from "@heroicons/vue/24/outline";
 
 const store = useAppStore();
@@ -24,11 +24,7 @@ const lastPlayedVersion = ref("");
 const latestRelease = ref("");
 const latestSnapshot = ref("");
 
-function formatDownloads(count) {
-  if (count >= 1000000) return (count / 1000000).toFixed(1) + "M";
-  if (count >= 1000) return (count / 1000).toFixed(0) + "k";
-  return String(count);
-}
+import { formatDownloads } from "../utils/format";
 
 const quickEntries = [
   { name: "游戏管理", path: "/games", icon: PuzzlePieceIcon, desc: "下载与管理游戏版本", color: "#3b82f6" },
@@ -86,8 +82,8 @@ onMounted(async () => {
         searchFilter: null, gameVersion: null, categorySlug: null, offset: 0,
       });
       hotMods.value = (resp.results || []).slice(0, 6);
-    } catch (_) {}
-  } catch (_) {}
+    } catch (_) { hotMods.value = []; }
+  } catch (e) { store.toastError("加载主页数据失败: " + e); }
   loadingMods.value = false;
 });
 </script>
@@ -102,6 +98,52 @@ onMounted(async () => {
       <div class="relative z-10 flex h-full flex-col justify-center px-6">
         <h1 class="text-2xl font-bold text-white tracking-tight">ViewNMGame</h1>
         <p class="mt-1 text-sm text-gray-300">全新的 Minecraft 游戏启动与管理体验</p>
+      </div>
+    </div>
+
+    <!-- 新用户引导 -->
+    <div v-if="!loadingMods && !installedVersions.length"
+      class="rounded-2xl p-6 space-y-5"
+      :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl flex items-center justify-center text-lg" :style="{ background: 'var(--accent-600)' }">👋</div>
+        <div>
+          <h2 class="text-base font-bold" :style="{ color: 'var(--text-primary)' }">欢迎使用 ViewNMGame</h2>
+          <p class="text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">跟随以下步骤，快速开始你的 Minecraft 之旅</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <!-- 第 1 步 -->
+        <router-link to="/games" class="group flex items-start gap-3 rounded-xl p-4 transition-all duration-200 hover:-translate-y-0.5"
+          :style="{ background: 'var(--bg-tertiary)' }">
+          <div class="flex-shrink-0 h-8 w-8 rounded-lg flex items-center justify-center text-sm font-bold" :style="{ background: 'var(--accent-600)', color: '#fff' }">1</div>
+          <div class="min-w-0">
+            <h3 class="text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">下载游戏版本</h3>
+            <p class="text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">从 Mojang 官方获取 Minecraft 原版或安装 Mod Loader</p>
+          </div>
+          <ArrowRightIcon class="h-4 w-4 flex-shrink-0 mt-1 opacity-0 group-hover:opacity-100 transition-opacity" :style="{ color: 'var(--accent-400)' }" />
+        </router-link>
+
+        <!-- 第 2 步 -->
+        <router-link to="/downloads" class="group flex items-start gap-3 rounded-xl p-4 transition-all duration-200 hover:-translate-y-0.5"
+          :style="{ background: 'var(--bg-tertiary)' }">
+          <div class="flex-shrink-0 h-8 w-8 rounded-lg flex items-center justify-center text-sm font-bold" :style="{ background: 'var(--accent-600)', color: '#fff' }">2</div>
+          <div class="min-w-0">
+            <h3 class="text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">配置 Java 环境</h3>
+            <p class="text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">自动检测或手动指定 JDK，为游戏启动做好准备</p>
+          </div>
+          <ArrowRightIcon class="h-4 w-4 flex-shrink-0 mt-1 opacity-0 group-hover:opacity-100 transition-opacity" :style="{ color: 'var(--accent-400)' }" />
+        </router-link>
+
+        <!-- 第 3 步 -->
+        <div class="flex items-start gap-3 rounded-xl p-4" :style="{ background: 'var(--bg-tertiary)' }">
+          <div class="flex-shrink-0 h-8 w-8 rounded-lg flex items-center justify-center text-sm font-bold" :style="{ background: 'var(--accent-600)', color: '#fff' }">3</div>
+          <div class="min-w-0">
+            <h3 class="text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">启动游戏</h3>
+            <p class="text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">配置完成后，点击启动按钮即可开始游玩</p>
+          </div>
+        </div>
       </div>
     </div>
 

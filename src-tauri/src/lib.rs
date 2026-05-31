@@ -8,8 +8,10 @@ mod mods;
 mod network;
 mod optimize;
 mod packs;
+mod recommend;
 mod settings;
 mod skins;
+mod utils;
 
 use tauri::Manager;
 
@@ -91,6 +93,7 @@ pub fn run() {
             loaders::install_forge,
             loaders::fetch_quilt_loaders,
             loaders::install_quilt_loader,
+            recommend::get_recommendations,
             exit_app,
         ])
         .run(tauri::generate_context!())

@@ -132,7 +132,9 @@ pub async fn install_fabric_loader(
 
         match download_single_lib(&app, &c, &maven_url, &dest, &vid, &fname, dl_total).await {
             Ok(_) => {}
-            Err(e) => eprintln!("[ViewNM] Fabric lib 下载失败: {} ({})", fname, e),
+            Err(e) => {
+                crate::logs::log_with_app(&app, "ERROR", "Loaders", &format!("Fabric library 下载失败: {} ({})", fname, e)).await;
+            }
         }
     }
 
@@ -179,7 +181,8 @@ pub async fn install_fabric_loader(
     });
 
     let fabric_json_path = fabric_dir.join(format!("{}.json", fabric_version_id));
-    tokio::fs::write(&fabric_json_path, serde_json::to_string_pretty(&merged_json).unwrap())
+    let fjson = serde_json::to_string_pretty(&merged_json).unwrap_or_default();
+    tokio::fs::write(&fabric_json_path, fjson)
         .await
         .map_err(|e| format!("保存 Fabric JSON 失败: {}", e))?;
 
@@ -315,13 +318,17 @@ pub async fn install_forge(
 
             // 1. 复制原版 JAR
             let target_jar = forge_dir.join(format!("{}.jar", game_version));
-            let _ = tokio::fs::copy(&vanilla_jar, &target_jar).await;
+            if let Err(e) = tokio::fs::copy(&vanilla_jar, &target_jar).await {
+                crate::logs::log_with_app(&app, "ERROR", "Loaders", &format!("Forge 原版 JAR 复制失败: {}", e)).await;
+            }
 
             // 2. 复制原版 libraries
             let vanilla_lib_dir = vanilla_dir.join("libraries");
             let forge_lib_dir = forge_dir.join("libraries");
             if vanilla_lib_dir.exists() {
-                let _ = copy_dir_recursive(&vanilla_lib_dir, &forge_lib_dir).await;
+                if let Err(e) = copy_dir_recursive(&vanilla_lib_dir, &forge_lib_dir).await {
+                    crate::logs::log_with_app(&app, "ERROR", "Loaders", &format!("Forge libraries 复制失败: {}", e)).await;
+                }
             }
 
             // 3. 下载 Forge libraries
@@ -345,14 +352,15 @@ pub async fn install_forge(
                     let dl_total = lib.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
 
                     if let Err(e) = download_single_lib(&app, &c, &maven_url, &dest, &vid, &fname, dl_total).await {
-                        eprintln!("[ViewNM] Forge lib 下载失败: {} ({})", fname, e);
+                        crate::logs::log_with_app(&app, "ERROR", "Loaders", &format!("Forge library 下载失败: {} ({})", fname, e)).await;
                     }
                 }
             }
 
             // 4. 保存 JSON
             let forge_json_path = forge_dir.join(format!("{}.json", forge_version_id));
-            tokio::fs::write(&forge_json_path, serde_json::to_string_pretty(&forge_meta).unwrap())
+            let fjson = serde_json::to_string_pretty(&forge_meta).unwrap_or_default();
+            tokio::fs::write(&forge_json_path, fjson)
                 .await
                 .map_err(|e| format!("保存 Forge JSON 失败: {}", e))?;
 
@@ -481,7 +489,7 @@ pub async fn install_quilt_loader(
         let vid = quilt_version_id.clone();
         let fname = name.to_string();
         if let Err(e) = download_single_lib(&app, &c, &maven_url, &dest, &vid, &fname, 0).await {
-            eprintln!("[ViewNM] Quilt lib 下载失败: {} ({})", fname, e);
+            crate::logs::log_with_app(&app, "ERROR", "Loaders", &format!("Quilt library 下载失败: {} ({})", fname, e)).await;
         }
     }
 
@@ -528,7 +536,8 @@ pub async fn install_quilt_loader(
     });
 
     let quilt_json_path = quilt_dir.join(format!("{}.json", quilt_version_id));
-    tokio::fs::write(&quilt_json_path, serde_json::to_string_pretty(&merged_json).unwrap())
+    let qjson = serde_json::to_string_pretty(&merged_json).unwrap_or_default();
+    tokio::fs::write(&quilt_json_path, qjson)
         .await
         .map_err(|e| format!("保存 Quilt JSON 失败: {}", e))?;
 

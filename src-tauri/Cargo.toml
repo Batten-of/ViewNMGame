@@ -34,4 +34,5 @@ zip = "2"
 flate2 = "1"
 tauri-plugin-dialog = "2"
 num_cpus = "1"
+sysinfo = "0.33"
 
