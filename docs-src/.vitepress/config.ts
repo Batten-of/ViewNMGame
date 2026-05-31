@@ -9,7 +9,7 @@ export default defineConfig({
   outDir: "../docs",
 
   head: [
-    ["link", { rel: "icon", href: "/logo.ico" }],
+    ["link", { rel: "icon", href: "logo.ico" }],
     ["meta", { name: "theme-color", content: "#2563eb" }],
   ],
 
@@ -24,7 +24,7 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: "/logo.ico",
+    logo: "logo.ico",
 
     nav: [
       { text: "首页", link: "/" },
