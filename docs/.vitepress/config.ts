@@ -5,6 +5,8 @@ export default defineConfig({
   title: "ViewNMGame",
   description: "全功能 Minecraft 启动器 — Tauri 2 + Vue 3，版本管理、模组安装、光影/资源包、JVM 性能调优",
 
+  base: "/ViewNMGame/",
+
   head: [
     ["link", { rel: "icon", href: "/logo.ico" }],
     ["meta", { name: "theme-color", content: "#2563eb" }],
