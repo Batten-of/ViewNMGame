@@ -74,7 +74,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div v-if="visible && (loading || items.length)" class="rounded-xl overflow-hidden mb-4" :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--accent-400)', borderLeftWidth: '3px' }">
+  <div v-if="visible" class="rounded-xl overflow-hidden mb-4" :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--accent-400)', borderLeftWidth: '3px' }">
     <!-- Header -->
     <div class="flex items-center justify-between px-4 py-3 border-b" :style="{ borderColor: 'var(--border-color)' }">
       <div class="flex items-center gap-2">
@@ -89,6 +89,11 @@ onMounted(() => {
     <!-- Loading -->
     <div v-if="loading" class="flex items-center justify-center py-8">
       <div class="h-5 w-5 animate-spin rounded-full border-2" :style="{ borderColor: 'var(--bg-tertiary)', borderTopColor: 'var(--accent-500)' }"></div>
+    </div>
+
+    <!-- Empty -->
+    <div v-else-if="!items.length" class="px-4 py-6 text-center text-xs text-faded">
+      暂无推荐项，可能是网络异常或该内容暂无配套模组
     </div>
 
     <!-- Items Grid -->

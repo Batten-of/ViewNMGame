@@ -120,7 +120,8 @@ fn shader_rules(ctx: &RuleContext) -> Option<Vec<(&'static str, String, bool)>> 
         return None;
     }
     let mut out = Vec::new();
-    let is_fabric = ctx.loader.as_deref() == Some("fabric");
+    // Iris 是 Fabric 模组 → 安装光影时 loader="iris" 等同 Fabric 环境
+    let is_fabric = ctx.loader.as_deref() == Some("fabric") || ctx.loader.as_deref() == Some("iris");
     let is_forge = ctx.loader.as_deref() == Some("forge");
 
     if is_fabric && !ctx.already_set.contains("iris") {
@@ -184,20 +185,24 @@ fn low_ram_rules(ctx: &RuleContext) -> Option<Vec<(&'static str, String, bool)>>
 }
 
 fn general_optimization_rules(ctx: &RuleContext) -> Option<Vec<(&'static str, String, bool)>> {
-    if ctx.installed_type != "mod" {
-        return None;
-    }
+    // 所有内容类型都推荐性能优化，不限制类型
     let mut out = Vec::new();
-    let is_fabric = ctx.loader.as_deref() == Some("fabric");
+    let is_fabric = ctx.loader.as_deref() == Some("fabric") || ctx.loader.as_deref() == Some("iris");
 
     if is_fabric && ctx.gpu_tier != GpuTier::High && !ctx.already_set.contains("sodium") {
-        out.push(("sodium", "显著提升 FPS，模组包核心优化".to_string(), false));
+        out.push(("sodium", "显著提升 FPS，核心渲染优化".to_string(), false));
     }
     if is_fabric && ctx.cpu_cores >= 4 && !ctx.already_set.contains("lithium") {
         out.push(("lithium", "优化服务端逻辑性能".to_string(), false));
     }
-    if is_fabric && !ctx.already_set.contains("entityculling") {
+    if !ctx.already_set.contains("immediatelyfast") {
+        out.push(("immediatelyfast", "降低渲染延迟，稳定帧率".to_string(), false));
+    }
+    if !ctx.already_set.contains("entityculling") {
         out.push(("entityculling", "跳过不可见实体渲染，提升帧率".to_string(), false));
+    }
+    if !ctx.already_set.contains("modernfix") {
+        out.push(("modernfix", "综合性能优化，加快加载速度".to_string(), false));
     }
     if out.is_empty() { None } else { Some(out) }
 }
