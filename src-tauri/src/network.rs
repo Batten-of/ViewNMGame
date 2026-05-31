@@ -8,7 +8,7 @@ pub struct NetworkStatus {
 }
 
 #[tauri::command]
-pub async fn check_network() -> NetworkStatus {
+pub async fn check_network(app: tauri::AppHandle) -> NetworkStatus {
     let start = Instant::now();
     let client = match reqwest::Client::builder()
         .user_agent("viewgame/1.0")
@@ -16,7 +16,10 @@ pub async fn check_network() -> NetworkStatus {
         .build()
     {
         Ok(c) => c,
-        Err(_) => return NetworkStatus { ok: false, latency_ms: 0, message: "网络不可用".to_string() },
+        Err(e) => {
+            crate::logs::log_with_app(&app, "ERROR", "Network", &format!("创建网络客户端失败: {}", e)).await;
+            return NetworkStatus { ok: false, latency_ms: 0, message: "网络不可用".to_string() };
+        }
     };
 
     match client.head("https://api.modrinth.com/v2/search").query(&[("query", "test"), ("limit", "1")]).send().await {
@@ -43,6 +46,7 @@ pub async fn check_network() -> NetworkStatus {
             } else {
                 format!("网络异常: {}", e)
             };
+            crate::logs::log_with_app(&app, "ERROR", "Network", &format!("网络检测失败: {}", msg)).await;
             NetworkStatus { ok: false, latency_ms: latency, message: msg }
         }
     }

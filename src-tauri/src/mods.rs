@@ -494,6 +494,7 @@ pub async fn install_file(
     version_dir: String,
     sub_dir: String,
 ) -> Result<String, String> {
+    crate::utils::validate_path(std::path::Path::new(&version_dir), &sub_dir)?;
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .build()
@@ -522,6 +523,7 @@ pub async fn install_to_directory(
     sub_dir: String,
     loader: Option<String>,
 ) -> Result<String, String> {
+    crate::utils::validate_path(std::path::Path::new(&version_dir), &sub_dir)?;
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .build()
@@ -612,6 +614,7 @@ async fn download_with_progress(
 
 #[tauri::command]
 pub async fn open_folder(path: String) -> Result<(), String> {
+    if path.contains("..") { return Err("路径包含非法字符".into()); }
     let p = PathBuf::from(&path);
     let dir = if p.is_dir() { p } else { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) };
     #[cfg(target_os = "windows")]
@@ -648,6 +651,7 @@ pub struct InstalledFile {
 
 #[tauri::command]
 pub async fn get_installed_files(version_dir: String, sub_dir: String) -> Result<Vec<InstalledFile>, String> {
+    crate::utils::validate_path(std::path::Path::new(&version_dir), &sub_dir)?;
     let dir = PathBuf::from(&version_dir).join(&sub_dir);
     if !dir.exists() { return Ok(Vec::new()); }
 
@@ -723,6 +727,7 @@ pub async fn get_installed_mods(version_dir: String) -> Result<Vec<InstalledMod>
 
 #[tauri::command]
 pub async fn toggle_mod(file_path: String, enable: bool) -> Result<String, String> {
+    if file_path.contains("..") { return Err("路径包含非法字符".into()); }
     let path = PathBuf::from(&file_path);
     if !path.exists() {
         return Err("文件不存在".to_string());
@@ -748,6 +753,7 @@ pub async fn toggle_mod(file_path: String, enable: bool) -> Result<String, Strin
 
 #[tauri::command]
 pub async fn delete_mod(file_path: String) -> Result<String, String> {
+    if file_path.contains("..") { return Err("路径包含非法字符".into()); }
     let path = PathBuf::from(&file_path);
     if !path.exists() {
         return Err("文件不存在".to_string());

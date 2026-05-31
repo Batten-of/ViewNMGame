@@ -77,20 +77,20 @@ onUnmounted(() => {
 
 <template>
   <div class="p-6 space-y-6">
-    <h1 class="text-lg font-bold text-white">组合包安装</h1>
+    <h1 class="text-lg font-bold text-heading">组合包安装</h1>
 
     <!-- Tabs -->
-    <div class="flex gap-1 rounded-lg bg-gray-800 p-1">
+    <div class="flex gap-1 rounded-lg bg-surface p-1">
       <button
         class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors"
-        :class="activeTab === 'local' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'"
+        :class="activeTab === 'local' ? 'bg-accent-600 text-heading' : 'text-faded hover:text-heading'"
         @click="activeTab = 'local'"
       >
         本地导入
       </button>
       <button
         class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-colors"
-        :class="activeTab === 'curseforge' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'"
+        :class="activeTab === 'curseforge' ? 'bg-accent-600 text-heading' : 'text-faded hover:text-heading'"
         @click="activeTab = 'curseforge'"
       >
         CurseForge ID
@@ -98,27 +98,27 @@ onUnmounted(() => {
     </div>
 
     <!-- 进度条 -->
-    <div v-if="progress" class="rounded-lg bg-gray-800 p-4">
+    <div v-if="progress" class="rounded-lg bg-surface p-4">
       <div class="mb-2 flex justify-between text-sm">
-        <span class="text-gray-300">{{ progress.message }}</span>
-        <span class="text-gray-400">{{ progress.progress }}%</span>
+        <span class="text-body">{{ progress.message }}</span>
+        <span class="text-faded">{{ progress.progress }}%</span>
       </div>
-      <div class="h-2 overflow-hidden rounded-full bg-gray-700">
+      <div class="h-2 overflow-hidden rounded-full bg-elevated">
         <div
-          class="h-full rounded-full bg-blue-500 transition-all duration-300"
+          class="h-full rounded-full bg-accent-500 transition-all duration-300"
           :style="{ width: progress.progress + '%' }"
         ></div>
       </div>
     </div>
 
     <!-- 本地导入 -->
-    <div v-if="activeTab === 'local'" class="rounded-lg bg-gray-800 p-8 text-center">
-      <CubeIcon class="h-12 w-12 mx-auto mb-4 text-blue-400 opacity-60" />
-      <p class="mb-3 text-gray-300 font-medium">支持 CurseForge / Modrinth 标准格式组合包</p>
-      <p class="mb-4 text-sm text-gray-500">自动解析 manifest，下载清单模组并应用覆盖文件</p>
-      <p class="mb-6 text-xs text-gray-600">也支持无清单的传统 ZIP 包（按文件名启发式分类）</p>
+    <div v-if="activeTab === 'local'" class="rounded-lg bg-surface p-8 text-center">
+      <CubeIcon class="h-12 w-12 mx-auto mb-4 text-accent-400 opacity-60" />
+      <p class="mb-3 text-body font-medium">支持 CurseForge / Modrinth 标准格式组合包</p>
+      <p class="mb-4 text-sm text-faded">自动解析 manifest，下载清单模组并应用覆盖文件</p>
+      <p class="mb-6 text-xs text-faded/60">也支持无清单的传统 ZIP 包（按文件名启发式分类）</p>
       <button
-        class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
+        class="inline-flex items-center gap-2 rounded-lg bg-accent-600 px-6 py-3 text-heading hover:bg-accent-700 disabled:opacity-40 transition-colors"
         :disabled="installing"
         @click="importLocalZip"
       >
@@ -128,18 +128,18 @@ onUnmounted(() => {
     </div>
 
     <!-- CurseForge ID -->
-    <div v-else class="rounded-lg bg-gray-800 p-8">
-      <GlobeAltIcon class="h-12 w-12 mx-auto mb-4 text-blue-400 opacity-60" />
-      <p class="mb-4 text-gray-300 font-medium">输入 CurseForge 项目 ID 安装组合包</p>
+    <div v-else class="rounded-lg bg-surface p-8">
+      <GlobeAltIcon class="h-12 w-12 mx-auto mb-4 text-accent-400 opacity-60" />
+      <p class="mb-4 text-body font-medium">输入 CurseForge 项目 ID 安装组合包</p>
       <div class="flex gap-3">
         <input
           v-model="curseforgeId"
           type="number"
           placeholder="例如: 283105"
-          class="flex-1 rounded-lg bg-gray-700 px-4 py-2.5 text-sm text-gray-200 placeholder-gray-400 outline-none focus:ring-2 focus:ring-blue-500"
+          class="flex-1 rounded-lg bg-elevated px-4 py-2.5 text-sm text-heading placeholder:text-faded outline-none focus:ring-2 focus:ring-accent-500"
         />
         <button
-          class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-2.5 text-white hover:bg-blue-700 disabled:opacity-40 transition-colors"
+          class="inline-flex items-center gap-2 rounded-lg bg-accent-600 px-6 py-2.5 text-heading hover:bg-accent-700 disabled:opacity-40 transition-colors"
           :disabled="installing || !curseforgeId"
           @click="installFromCurseforge"
         >

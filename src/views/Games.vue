@@ -9,6 +9,7 @@ const manifest = ref(null);
 const versions = ref([]);
 const expandedGroups = ref({});
 const selectedVersions = ref([]);
+const addingToQueue = ref(false);
 const groupPage = ref(1);
 const GROUP_PAGE_SIZE = 8;
 
@@ -50,16 +51,18 @@ function toggleVersion(versionId) {
 }
 
 async function addToQueue() {
-  // 先检测并确保 JDK 可用
-  for (const vid of selectedVersions.value) {
-    try {
-      const installDir = await invoke("get_default_install_dir");
-      await invoke("ensure_jdk_for_version", { gameVersion: vid, installDir });
-    } catch (e) {
-      appStore.toastError("JDK 配置失败: " + e);
+  addingToQueue.value = true;
+  try {
+    for (const vid of selectedVersions.value) {
+      try {
+        const installDir = await invoke("get_default_install_dir");
+        await invoke("ensure_jdk_for_version", { gameVersion: vid, installDir });
+      } catch (e) {
+        appStore.toastError("JDK 配置失败: " + e);
+      }
+      appStore.addToQueue(vid);
     }
-    appStore.addToQueue(vid);
-  }
+  } finally { addingToQueue.value = false; }
 }
 
 function isRelease(v) { return v.type === "release"; }
@@ -91,11 +94,11 @@ onMounted(async () => {
       <button
         class="flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm text-white transition-all active:scale-95"
         :style="{ background: 'var(--accent-600)' }"
-        :disabled="!selectedVersions.length"
+        :disabled="!selectedVersions.length || addingToQueue"
         @click="addToQueue"
       >
         <PlusCircleIcon class="h-4 w-4" />
-        添加到下载
+        {{ addingToQueue ? '添加中...' : '添加到下载' }}
       </button>
     </div>
 

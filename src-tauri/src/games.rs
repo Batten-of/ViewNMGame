@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use sha1::Digest;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
@@ -9,7 +9,36 @@ use futures::TryStreamExt;
 const VERSION_MANIFEST_URL: &str = "https://launchermeta.mojang.com/mc/game/version_manifest.json";
 const MAX_CONCURRENT_DOWNLOADS: usize = 6;
 
-static DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+use std::sync::LazyLock;
+static CANCELLATIONS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn is_cancelled(id: &str) -> bool {
+    CANCELLATIONS.lock().ok()
+        .and_then(|map| map.get(id).map(|a| a.load(Ordering::SeqCst)))
+        .unwrap_or(false)
+}
+
+fn mark_cancelled(id: &str) {
+    if let Ok(map) = CANCELLATIONS.lock() {
+        if let Some(flag) = map.get(id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+fn register_download(id: &str) -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut map) = CANCELLATIONS.lock() {
+        map.insert(id.to_string(), flag.clone());
+    }
+    flag
+}
+
+fn unregister_download(id: &str) {
+    if let Ok(mut map) = CANCELLATIONS.lock() {
+        map.remove(id);
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct DownloadProgress {
@@ -116,7 +145,7 @@ pub async fn download_version(
     version_id: String,
     install_dir: String,
 ) -> Result<String, String> {
-    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    let _cancel_guard = register_download(&version_id);
     let client = reqwest::Client::builder()
         .user_agent("ViewNMGame/1.0")
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -235,7 +264,7 @@ pub async fn download_version(
     };
 
     for lib in &libs {
-        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        if is_cancelled(&version_id) {
             return Err("下载已取消".to_string());
         }
         if !should_include_library(lib) { continue; }
@@ -366,7 +395,7 @@ pub async fn download_version(
                             let total_u64 = total as u64;
 
                             for (_path, obj) in &index_content.objects {
-                                if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                                if is_cancelled(&version_id) {
                                     return Err("下载已取消".to_string());
                                 }
 
@@ -530,7 +559,7 @@ pub async fn repair_version(
     version_id: String,
     install_dir: String,
 ) -> Result<String, String> {
-    DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    let _cancel_guard = register_download(&version_id);
     let client = reqwest::Client::builder()
         .user_agent("ViewNMGame/1.0")
         .connect_timeout(std::time::Duration::from_secs(10))
@@ -609,7 +638,7 @@ pub async fn repair_version(
                     send_progress(&app, &version_id, "修复资源", total_u64, 0, &format!("修复资源 0/{}", total)).await;
 
                     for (_, obj) in &idx.objects {
-                        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) { break; }
+                        if is_cancelled(&version_id) { break; }
                         let asset_path = objects_dir.join(&obj.hash[..2]).join(&obj.hash);
                         let cache_path = cache_dir.join(&obj.hash[..2]).join(&obj.hash);
 
@@ -690,8 +719,8 @@ pub async fn repair_version(
 }
 
 #[tauri::command]
-pub async fn cancel_download() -> Result<(), String> {
-    DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+pub async fn cancel_download(version_id: String) -> Result<(), String> {
+    mark_cancelled(&version_id);
     Ok(())
 }
 
@@ -907,7 +936,7 @@ async fn download_file_with_progress(
     let mut last_error = String::new();
 
     for (attempt_idx, current_url) in urls.iter().enumerate() {
-        if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+        if is_cancelled(&version_id) {
             return Err("下载已取消".to_string());
         }
 
@@ -943,7 +972,7 @@ async fn download_file_with_progress(
         let mut last_emit = std::time::Instant::now();
 
         while let Some(chunk) = stream.next().await {
-            if DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            if is_cancelled(&version_id) {
                 return Err("下载已取消".to_string());
             }
 

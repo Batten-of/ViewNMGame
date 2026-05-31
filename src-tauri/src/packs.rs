@@ -144,9 +144,9 @@ async fn install_curseforge_pack(
         .map_err(|e| format!("创建客户端失败: {}", e))?;
 
     let total = manifest.files.len();
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: format!("正在下载 {} 个模组...", total), progress: 10,
-    }).ok();
+    });
 
     let mut downloaded = 0usize;
     let mut errors = Vec::new();
@@ -169,14 +169,18 @@ async fn install_curseforge_pack(
 
                         if let Some(dl) = dl_url {
                             let dest = version_dir.join("mods").join(file_name);
-                            tokio::fs::create_dir_all(dest.parent().unwrap()).await.ok();
+                            if let Some(parent) = dest.parent() {
+                                if let Err(e) = tokio::fs::create_dir_all(parent).await {
+                                    crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建 mods 目录失败: {}", e)).await;
+                                }
+                            }
                             match client.get(dl).send().await {
                                 Ok(r) => {
                                     if let Ok(bytes) = r.bytes().await {
-                                        if tokio::fs::write(&dest, &bytes).await.is_ok() {
-                                            downloaded += 1;
+                                        if let Err(e) = tokio::fs::write(&dest, &bytes).await {
+                                            errors.push(format!("写入失败: {} ({})", file_name, e));
                                         } else {
-                                            errors.push(format!("写入失败: {}", file_name));
+                                            downloaded += 1;
                                         }
                                     }
                                 }
@@ -193,43 +197,56 @@ async fn install_curseforge_pack(
         }
 
         let pct = 10 + ((i + 1) as f64 / total as f64 * 60.0) as u32;
-        app.emit("pack-progress", PackProgress {
+        let _ = app.emit("pack-progress", PackProgress {
             message: format!("下载模组 {}/{}", i + 1, total), progress: pct,
-        }).ok();
+        });
     }
 
     // 复制 overrides
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: "复制覆盖文件...".to_string(), progress: 75,
-    }).ok();
+    });
 
     let overrides_prefix = format!("{}/", manifest.overrides);
     let mut copied = 0u32;
     for i in 0..archive.len() {
-        let mut zip_file = match archive.by_index(i) {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
-        let name = zip_file.name().to_string();
-        if name.starts_with(&overrides_prefix) && name != overrides_prefix {
+        let entry_name;
+        let rel_path;
+        let dest;
+        let file_data;
+        {
+            let mut zip_file = match archive.by_index(i) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            let name = zip_file.name().to_string();
+            if !name.starts_with(&overrides_prefix) || name == overrides_prefix { continue; }
             let rel = name[overrides_prefix.len()..].to_string();
             if rel.is_empty() { continue; }
-            let dest = version_dir.join(&rel);
-            if !zip_file.is_dir() {
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent).ok();
-                }
-                if let Ok(mut out) = std::fs::File::create(&dest) {
-                    std::io::copy(&mut zip_file, &mut out).ok();
-                    copied += 1;
-                }
+            if zip_file.is_dir() { continue; }
+            entry_name = name;
+            rel_path = rel;
+            dest = version_dir.join(&rel_path);
+            let mut buf = Vec::new();
+            if std::io::copy(&mut zip_file, &mut buf).is_err() { continue; }
+            file_data = buf;
+        }
+        // zip_file 已 drop，后续操作可以安全 await
+        if let Some(parent) = dest.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建覆盖目录失败 '{}': {}", parent.display(), e)).await;
             }
+        }
+        if let Err(e) = std::fs::write(&dest, &file_data) {
+            crate::logs::log_with_app(app, "ERROR", "Packs", &format!("写入覆盖文件失败 '{}': {}", dest.display(), e)).await;
+        } else {
+            copied += 1;
         }
     }
 
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: "安装完成".to_string(), progress: 100,
-    }).ok();
+    });
 
     let mut msg = format!("组合包「{}」安装完成: {} 个模组已下载", pack_name, downloaded);
     if !errors.is_empty() {
@@ -284,16 +301,18 @@ async fn install_modrinth_pack(
         if let Some(dl_url) = entry.downloads.first() {
             let dest = version_dir.join(&entry.path);
             if let Some(parent) = dest.parent() {
-                tokio::fs::create_dir_all(parent).await.ok();
+                if let Err(e) = tokio::fs::create_dir_all(parent).await {
+                    crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建目录失败 '{}': {}", parent.display(), e)).await;
+                }
             }
             match client.get(dl_url.as_str()).send().await {
                 Ok(resp) => {
                     match resp.bytes().await {
                         Ok(bytes) => {
-                            if tokio::fs::write(&dest, &bytes).await.is_ok() {
-                                downloaded += 1;
+                            if let Err(e) = tokio::fs::write(&dest, &bytes).await {
+                                errors.push(format!("写入失败: {} ({})", entry.path, e));
                             } else {
-                                errors.push(format!("写入失败: {}", entry.path));
+                                downloaded += 1;
                             }
                         }
                         Err(e) => errors.push(format!("{}: {}", entry.path, e)),
@@ -307,9 +326,9 @@ async fn install_modrinth_pack(
 
         if total > 0 {
             let pct = 10 + ((i + 1) as f64 / total as f64 * 60.0) as u32;
-            app.emit("pack-progress", PackProgress {
+            let _ = app.emit("pack-progress", PackProgress {
                 message: format!("下载文件 {}/{}", i + 1, total), progress: pct,
-            }).ok();
+            });
         }
     }
 
@@ -319,31 +338,40 @@ async fn install_modrinth_pack(
 
     for overrides_prefix in &override_dirs {
         for i in 0..archive.len() {
-            let mut zip_file = match archive.by_index(i) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
-            let name = zip_file.name().to_string();
-            if name.starts_with(overrides_prefix) && name != *overrides_prefix {
+            let dest;
+            let file_data;
+            {
+                let mut zip_file = match archive.by_index(i) {
+                    Ok(f) => f,
+                    Err(_) => continue,
+                };
+                let name = zip_file.name().to_string();
+                if !name.starts_with(overrides_prefix) || name == *overrides_prefix { continue; }
                 let rel = name[overrides_prefix.len()..].to_string();
                 if rel.is_empty() { continue; }
-                let dest = version_dir.join(&rel);
-                if !zip_file.is_dir() {
-                    if let Some(parent) = dest.parent() {
-                        std::fs::create_dir_all(parent).ok();
-                    }
-                    if let Ok(mut out) = std::fs::File::create(&dest) {
-                        std::io::copy(&mut zip_file, &mut out).ok();
-                        override_copied += 1;
-                    }
+                if zip_file.is_dir() { continue; }
+                dest = version_dir.join(&rel);
+                let mut buf = Vec::new();
+                if std::io::copy(&mut zip_file, &mut buf).is_err() { continue; }
+                file_data = buf;
+            }
+            // zip_file 已 drop，可以安全 await
+            if let Some(parent) = dest.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建覆盖目录失败 '{}': {}", parent.display(), e)).await;
                 }
+            }
+            if let Err(e) = std::fs::write(&dest, &file_data) {
+                crate::logs::log_with_app(app, "ERROR", "Packs", &format!("写入覆盖文件失败 '{}': {}", dest.display(), e)).await;
+            } else {
+                override_copied += 1;
             }
         }
     }
 
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: "安装完成".to_string(), progress: 100,
-    }).ok();
+    });
 
     let mut msg = format!("组合包「{}」安装完成: {} 个文件已下载", pack_name, downloaded);
     if !errors.is_empty() {
@@ -370,58 +398,72 @@ async fn install_legacy_pack(
     let shaderpacks_dir = version_dir.join("shaderpacks");
     let scripts_dir = version_dir.join("scripts");
 
-    tokio::fs::create_dir_all(&mods_dir).await.ok();
-    tokio::fs::create_dir_all(&config_dir).await.ok();
-    tokio::fs::create_dir_all(&shaderpacks_dir).await.ok();
-    tokio::fs::create_dir_all(&scripts_dir).await.ok();
+    for dir in &[&mods_dir, &config_dir, &shaderpacks_dir, &scripts_dir] {
+        if let Err(e) = tokio::fs::create_dir_all(dir).await {
+            crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建目录失败 '{}': {}", dir.display(), e)).await;
+        }
+    }
 
     let total = archive.len();
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: format!("开始解压，共 {} 个文件（传统模式）", total), progress: 0,
-    }).ok();
+    });
 
     for i in 0..total {
-        let mut file = archive.by_index(i).map_err(|e| format!("读取 ZIP 条目失败: {}", e))?;
-        let out_path = file.name().to_string();
+        let out_path;
+        let file_data;
+        let dest;
+        {
+            let mut file = archive.by_index(i).map_err(|e| format!("读取 ZIP 条目失败: {}", e))?;
+            out_path = file.name().to_string();
 
-        let dest = if out_path.contains("mods/") || out_path.ends_with(".jar") || out_path.ends_with(".disable") {
-            let name = out_path.split('/').last().unwrap_or(&out_path);
-            mods_dir.join(name)
-        } else if out_path.contains("shaderpacks/") || (out_path.ends_with(".zip") && out_path.to_lowercase().contains("shader")) {
-            let name = out_path.split('/').last().unwrap_or(&out_path);
-            shaderpacks_dir.join(name)
-        } else if out_path.contains("config/") {
-            let name = out_path.split('/').last().unwrap_or(&out_path);
-            config_dir.join(name)
-        } else if out_path.contains("scripts/") {
-            let name = out_path.split('/').last().unwrap_or(&out_path);
-            scripts_dir.join(name)
-        } else if out_path.contains("resourcepacks/") {
-            let name = out_path.split('/').last().unwrap_or(&out_path);
-            version_dir.join("resourcepacks").join(name)
-        } else {
-            continue;
-        };
+            dest = if out_path.contains("mods/") || out_path.ends_with(".jar") || out_path.ends_with(".disable") {
+                let name = out_path.split('/').last().unwrap_or(&out_path);
+                mods_dir.join(name)
+            } else if out_path.contains("shaderpacks/") || (out_path.ends_with(".zip") && out_path.to_lowercase().contains("shader")) {
+                let name = out_path.split('/').last().unwrap_or(&out_path);
+                shaderpacks_dir.join(name)
+            } else if out_path.contains("config/") {
+                let name = out_path.split('/').last().unwrap_or(&out_path);
+                config_dir.join(name)
+            } else if out_path.contains("scripts/") {
+                let name = out_path.split('/').last().unwrap_or(&out_path);
+                scripts_dir.join(name)
+            } else if out_path.contains("resourcepacks/") {
+                let name = out_path.split('/').last().unwrap_or(&out_path);
+                version_dir.join("resourcepacks").join(name)
+            } else {
+                continue;
+            };
+
+            let mut buf = Vec::new();
+            if std::io::copy(&mut file, &mut buf).is_err() {
+                continue;
+            }
+            file_data = buf;
+        } // file dropped here
 
         if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).ok();
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                crate::logs::log_with_app(app, "ERROR", "Packs", &format!("创建目录失败 '{}': {}", parent.display(), e)).await;
+            }
         }
 
-        if let Ok(mut outfile) = std::fs::File::create(&dest) {
-            std::io::copy(&mut file, &mut outfile).ok();
+        if let Err(e) = std::fs::write(&dest, &file_data) {
+            crate::logs::log_with_app(app, "ERROR", "Packs", &format!("写入文件失败 '{}': {}", dest.display(), e)).await;
         }
 
         let pct = ((i + 1) as f64 / total as f64 * 100.0) as u32;
-        app.emit("pack-progress", PackProgress {
+        let _ = app.emit("pack-progress", PackProgress {
             message: format!("解压中: {} ({}/{})", out_path, i + 1, total), progress: pct,
-        }).ok();
+        });
     }
 
     crate::logs::log_with_app(app, "INFO", "Packs", "传统模式组合包安装完成").await;
 
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: "组合包安装完成（传统模式，请确认文件位置正确）".to_string(), progress: 100,
-    }).ok();
+    });
 
     Ok("组合包安装完成（传统模式，未检测到 manifest，已按文件名分类；请确认文件位置是否正确）".to_string())
 }
@@ -436,9 +478,9 @@ pub async fn install_pack_from_curseforge(
 ) -> Result<String, String> {
     let client = reqwest::Client::new();
 
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: "正在获取 CurseForge 项目信息...".to_string(), progress: 10,
-    }).ok();
+    });
 
     let url = format!("https://api.curseforge.com/v1/mods/{}/files", project_id);
     let resp = client
@@ -469,9 +511,9 @@ pub async fn install_pack_from_curseforge(
         .or_else(|| file["file_name"].as_str())
         .unwrap_or("pack.zip");
 
-    app.emit("pack-progress", PackProgress {
+    let _ = app.emit("pack-progress", PackProgress {
         message: format!("正在下载: {}", file_name), progress: 30,
-    }).ok();
+    });
 
     let zip_bytes = client.get(download_url)
         .send().await.map_err(|e| format!("下载失败: {}", e))?
@@ -484,6 +526,8 @@ pub async fn install_pack_from_curseforge(
 
     let result = install_pack_from_zip(app.clone(), temp_zip.to_string_lossy().to_string(), version_dir).await;
 
-    tokio::fs::remove_file(&temp_zip).await.ok();
+    if let Err(e) = tokio::fs::remove_file(&temp_zip).await {
+        crate::logs::log_with_app(&app, "WARN", "Packs", &format!("清理临时 ZIP 文件失败: {}", e)).await;
+    }
     result
 }

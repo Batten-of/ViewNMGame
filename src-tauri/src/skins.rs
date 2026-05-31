@@ -20,7 +20,7 @@ pub async fn list_skins(app_dir: String) -> Result<Vec<SkinFile>, String> {
 
     let active_path = skins_dir.join(".active");
     let active_name = if active_path.exists() {
-        tokio::fs::read_to_string(&active_path).await.unwrap_or_default()
+        tokio::fs::read_to_string(&active_path).await.unwrap_or_else(|_| String::new())
     } else {
         String::new()
     };
@@ -113,7 +113,9 @@ pub async fn rename_skin(
     if active_path.exists() {
         if let Ok(current) = tokio::fs::read_to_string(&active_path).await {
             if current == old_name {
-                tokio::fs::write(&active_path, &new_name).await.ok();
+                if let Err(e) = tokio::fs::write(&active_path, &new_name).await {
+                    crate::logs::write_log(&app_dir, "WARN", "Skins", &format!("重命名后更新激活状态失败: {}", e)).await;
+                }
             }
         }
     }
@@ -133,7 +135,9 @@ pub async fn delete_skin(app_dir: String, skin_name: String) -> Result<String, S
         if active_path.exists() {
             if let Ok(current) = tokio::fs::read_to_string(&active_path).await {
                 if current == skin_name {
-                    tokio::fs::write(&active_path, "").await.ok();
+                    if let Err(e) = tokio::fs::write(&active_path, "").await {
+                        crate::logs::write_log(&app_dir, "WARN", "Skins", &format!("删除后清除激活状态失败: {}", e)).await;
+                    }
                 }
             }
         }
@@ -147,6 +151,8 @@ pub async fn delete_skin(app_dir: String, skin_name: String) -> Result<String, S
 #[tauri::command]
 pub async fn reset_skin(app_dir: String) -> Result<String, String> {
     let active_path = PathBuf::from(&app_dir).join("skins").join(".active");
-    tokio::fs::write(&active_path, "").await.ok();
+    if let Err(e) = tokio::fs::write(&active_path, "").await {
+        crate::logs::write_log(&app_dir, "WARN", "Skins", &format!("重置皮肤激活状态失败: {}", e)).await;
+    }
     Ok("已重置为默认皮肤".to_string())
 }

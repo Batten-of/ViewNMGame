@@ -61,6 +61,7 @@ pub struct SystemInfo {
     pub cpu_cores: u32,
     pub screen_width: u32,
     pub screen_height: u32,
+    pub gpu_name: String,
 }
 
 fn check_java_sync() -> JavaInfo {
@@ -112,16 +113,55 @@ pub async fn get_default_install_dir(app: tauri::AppHandle) -> String {
         .unwrap_or_else(|_| ".".to_string())
 }
 
+#[cfg(target_os = "windows")]
+fn detect_gpu_name() -> String {
+    let mut cmd = std::process::Command::new("powershell");
+    cmd.args([
+        "-Command",
+        "Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notlike '*Microsoft*' } | Select-Object -First 1 -ExpandProperty Name",
+    ]);
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    if let Ok(output) = cmd.output() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        return text.lines().next().unwrap_or("Unknown").trim().to_string();
+    }
+    "Unknown".to_string()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_gpu_name() -> String {
+    "Unknown".to_string()
+}
+
+pub fn detect_hardware_sync() -> (u64, String) {
+    use sysinfo::System;
+    let mut sys = System::new_all();
+    sys.refresh_all();
+    let ram_mb = sys.total_memory() / 1_048_576;
+    let gpu = detect_gpu_name();
+    (ram_mb, gpu)
+}
+
 #[tauri::command]
 pub async fn detect_system(app: tauri::AppHandle) -> SystemInfo {
     let screen = crate::optimize::get_primary_screen(&app);
+    let (ram_mb, gpu) = tokio::task::spawn_blocking(detect_hardware_sync)
+        .await
+        .unwrap_or((8192, "Unknown".into()));
     SystemInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
-        memory_total_mb: 8192,
+        memory_total_mb: ram_mb,
         cpu_cores: num_cpus::get() as u32,
         screen_width: screen.width,
         screen_height: screen.height,
+        gpu_name: gpu,
     }
 }
 

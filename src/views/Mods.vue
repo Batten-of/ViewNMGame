@@ -8,6 +8,10 @@ import {
   CubeIcon, FolderOpenIcon, TrashIcon,
   CheckCircleIcon, XCircleIcon,
 } from "@heroicons/vue/24/outline";
+import RecommendBanner from "../components/RecommendBanner.vue";
+import ModDetailPanel from "../components/ModDetailPanel.vue";
+import InstalledModsList from "../components/InstalledModsList.vue";
+import { extractGameVersion, detectLoader, toMajorMinor, formatSize, formatDownloads, splitCategories } from "../utils/format";
 
 const store = useAppStore();
 
@@ -73,18 +77,6 @@ const sortOptions = [
   { name: "最近更新", value: "updated" },
 ];
 
-const LOADERS = new Set(["fabric", "forge", "quilt", "neoforge", "rift", "liteloader"]);
-
-function splitCategories(list) {
-  const loaders = [];
-  const funcs = [];
-  for (const c of list || []) {
-    if (LOADERS.has(c.toLowerCase())) loaders.push(c);
-    else if (c) funcs.push(c);
-  }
-  return { loaders, funcs };
-}
-
 const activeFilterCount = computed(() => {
   let n = 0;
   if (selectedCategories.value.length) n++;
@@ -119,7 +111,7 @@ async function fetchPage(page) {
     });
     modResults.value = resp.results || [];
     totalCount.value = resp.total_count || 0;
-  } catch (_) { modResults.value = []; }
+  } catch (e) { store.toastError("搜索模组失败: " + e); modResults.value = []; }
   finally { loadingOnline.value = false; }
 }
 
@@ -165,51 +157,13 @@ watch(targetVersion, (ver) => {
   fetchPage(1);
 });
 
-function toMajorMinor(ver) {
-  const v = extractGameVersion(ver);
-  const parts = (v || "").split(".");
-  if (parts.length >= 2) return parts[0] + "." + parts[1];
-  return v;
-}
-
-// "fabric-loader-0.19.2-1.21.11" → "1.21.11"
-// "1.21.11-forge-52.0.0" → "1.21.11"
-// "quilt-loader-0.26.2-1.21.4" → "1.21.4"
-// "1.21.11" → "1.21.11"
-function extractGameVersion(name) {
-  if (!name) return "";
-  if (name.startsWith("fabric-loader-")) {
-    const after = name.slice("fabric-loader-".length);
-    const pos = after.lastIndexOf("-");
-    return pos >= 0 ? after.slice(pos + 1) : after;
-  }
-  if (name.startsWith("quilt-loader-")) {
-    const after = name.slice("quilt-loader-".length);
-    const pos = after.lastIndexOf("-");
-    return pos >= 0 ? after.slice(pos + 1) : after;
-  }
-  const forgePos = name.indexOf("-forge-");
-  if (forgePos >= 0) return name.slice(0, forgePos);
-  return name;
-}
-
-// "fabric-loader-0.19.2-1.21.11" → "fabric"
-// "1.21.11-forge-52.0.0" → "forge"
-// "quilt-loader-0.26.2-1.21.4" → "quilt"
-// "1.21.11" → null
-function detectLoader(name) {
-  if (!name) return null;
-  if (name.startsWith("fabric-loader-")) return "fabric";
-  if (name.startsWith("quilt-loader-")) return "quilt";
-  if (name.includes("-forge-")) return "forge";
-  if (name.includes("-neoforge-")) return "neoforge";
-  return null;
-}
 
 // ===== 安装进度 =====
 const installingModId = ref("");
 const installingVersionId = ref("");
 const installProgress = ref({ downloaded_bytes: 0, total_bytes: 0, speed: 0 });
+const showBanner = ref(false);
+const installedIdForBanner = ref("");
 let unlistenProgress = null;
 
 // ===== 详情页 =====
@@ -227,11 +181,11 @@ async function viewModDetail(mod) {
   loadingDeps.value = true;
   try {
     detailVersions.value = await invoke("get_project_versions", { modId: mod.id });
-  } catch (_) { detailVersions.value = []; }
+  } catch (e) { store.toastError("加载版本列表失败: " + e); detailVersions.value = []; }
   finally { loadingDetail.value = false; }
   try {
     detailDeps.value = await invoke("get_project_dependencies", { modId: mod.id });
-  } catch (_) { detailDeps.value = []; }
+  } catch (e) { store.toastError("加载依赖信息失败: " + e); detailDeps.value = []; }
   finally { loadingDeps.value = false; }
 }
 
@@ -239,30 +193,6 @@ function backToList() {
   detailMod.value = null;
   detailVersions.value = [];
   detailDeps.value = [];
-}
-
-function depTypeLabel(t) {
-  if (t === "required") return "必须";
-  if (t === "recommended") return "推荐";
-  if (t === "optional") return "可选";
-  return t;
-}
-
-function depTypeColor(t) {
-  if (t === "required") return "#ef4444";
-  if (t === "recommended") return "#22c55e";
-  if (t === "optional") return "var(--text-muted)";
-  return "var(--text-muted)";
-}
-
-function versionBestMatch(ver) {
-  const targetGv = extractGameVersion(targetVersion.value);
-  const targetLd = detectLoader(targetVersion.value);
-  const matchGv = targetGv && ver.game_versions.includes(targetGv);
-  const matchLd = !targetLd || ver.loaders.some(l => l.toLowerCase() === targetLd.toLowerCase());
-  if (matchGv && matchLd) return 2;  // 完美匹配
-  if (matchGv) return 1;             // 版本匹配
-  return 0;                          // 不匹配
 }
 
 async function installVersionFile(ver, file) {
@@ -278,6 +208,8 @@ async function installVersionFile(ver, file) {
       subDir: "mods",
     });
     store.toastSuccess(result);
+    installedIdForBanner.value = detailMod.value?.id || "";
+    showBanner.value = true;
   } catch (e) { store.toastError("安装失败: " + e); }
   finally { installingVersionId.value = ""; }
 }
@@ -296,22 +228,13 @@ async function installMod(modId) {
       loader,
     });
     store.toastSuccess(result);
+    installedIdForBanner.value = modId;
+    showBanner.value = true;
     if (activeTab.value === "installed") await loadAllInstalledMods();
   } catch (e) { store.toastError("安装失败: " + e); }
   finally { installingModId.value = ""; }
 }
 
-function formatDownloads(count) {
-  if (count >= 1000000) return (count / 1000000).toFixed(1) + "M";
-  if (count >= 1000) return (count / 1000).toFixed(0) + "k";
-  return String(count);
-}
-
-function formatSize(bytes) {
-  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
-  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
-  return bytes + " B";
-}
 
 // ===== 已安装模组管理（按版本分组） =====
 const versionModGroups = ref({});  // { versionName: [mods...] }
@@ -326,9 +249,9 @@ async function loadAllInstalledMods() {
       try {
         const mods = await invoke("get_installed_mods", { versionDir });
         if (mods.length > 0) groups[v.name] = mods;
-      } catch (_) {}
+      } catch (_) { /* 单个版本加载失败，跳过 */ }
     }
-  } catch (_) {}
+  } catch (e) { store.toastError("加载已安装模组失败: " + e); }
   versionModGroups.value = groups;
   loadingInstalled.value = false;
 }
@@ -402,158 +325,31 @@ onUnmounted(() => { if (unlistenProgress) unlistenProgress(); });
     </div>
 
     <div class="flex-1 overflow-y-auto pb-4">
+      <RecommendBanner
+        v-if="showBanner && installedIdForBanner"
+        installed-type="mod"
+        :installed-mod-id="installedIdForBanner"
+        :loader="detectLoader(targetVersion)"
+        :game-version="extractGameVersion(targetVersion)"
+        :version-dir="installDir + '/MC_versions/' + targetVersion"
+        @dismiss="showBanner = false"
+      />
 
       <!-- ==================== 模组详情页 ==================== -->
-      <div v-if="detailMod" class="space-y-5">
-        <!-- 返回按钮 + 标题 -->
-        <div class="flex items-center gap-3">
-          <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm transition-all active:scale-95"
-            :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-            @click="backToList">
-            <span class="text-lg leading-none">←</span> 返回
-          </button>
-          <h1 class="text-lg font-bold" :style="{ color: 'var(--text-primary)' }">模组详情</h1>
-        </div>
-
-        <!-- 基本信息卡片 -->
-        <div class="rounded-xl p-5 space-y-3" :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }">
-          <div class="flex items-start gap-4">
-            <img v-if="detailMod.logo_url" :src="detailMod.logo_url" :alt="detailMod.name"
-              class="h-20 w-20 flex-shrink-0 rounded-xl object-cover" @error="$event.target.style.display='none'" />
-            <div v-else class="h-20 w-20 flex-shrink-0 rounded-xl flex items-center justify-center text-2xl"
-              :style="{ background: 'var(--bg-tertiary)' }">📦</div>
-            <div class="min-w-0 flex-1">
-              <h2 class="text-xl font-bold" :style="{ color: 'var(--text-primary)' }">{{ detailMod.name }}</h2>
-              <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">
-                {{ detailMod.author }} · {{ formatDownloads(detailMod.downloads_count) }} 下载
-              </p>
-              <p class="text-sm mt-3 leading-relaxed" :style="{ color: 'var(--text-secondary)' }">{{ detailMod.summary }}</p>
-              <div class="mt-3 flex flex-wrap gap-1.5">
-                <span v-for="l in splitCategories(detailMod.categories_list).loaders" :key="l"
-                  class="rounded px-2 py-0.5 text-xs font-medium"
-                  :style="{ background: 'var(--accent-600)' + '33', color: 'var(--accent-400)' }">{{ l }}</span>
-                <span v-for="c in splitCategories(detailMod.categories_list).funcs" :key="c"
-                  class="rounded px-2 py-0.5 text-xs"
-                  :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">{{ c }}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 版本列表 -->
-        <div>
-          <div class="flex items-center gap-2 mb-3">
-            <h3 class="text-base font-semibold" :style="{ color: 'var(--text-primary)' }">可用版本</h3>
-            <span class="text-xs rounded-full px-2 py-0.5" :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">{{ detailVersions.length }} 个版本</span>
-          </div>
-
-          <!-- 加载中 -->
-          <div v-if="loadingDetail" class="flex justify-center py-12">
-            <div class="h-8 w-8 animate-spin rounded-full border-4" :style="{ borderColor: 'var(--bg-tertiary)', borderTopColor: 'var(--accent-500)' }"></div>
-          </div>
-
-          <!-- 版本列表 -->
-          <div v-else class="space-y-2">
-            <div v-for="ver in detailVersions" :key="ver.id"
-              class="rounded-xl p-4 transition-all"
-              :style="{
-                background: 'var(--bg-secondary)',
-                border: versionBestMatch(ver) === 2 ? '2px solid var(--accent-400)' : versionBestMatch(ver) === 1 ? '1px solid var(--accent-600)' : '1px solid var(--border-color)',
-                opacity: versionBestMatch(ver) === 0 ? 0.55 : 1,
-              }">
-              <div class="flex items-start justify-between gap-4">
-                <div class="min-w-0 flex-1">
-                  <!-- 版本号 + 匹配标签 -->
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <span class="font-mono text-sm font-semibold" :style="{ color: 'var(--text-primary)' }">v{{ ver.version_number }}</span>
-                    <span v-if="versionBestMatch(ver) === 2"
-                      class="rounded px-2 py-0.5 text-[10px] font-bold" :style="{ background: 'var(--accent-600)', color: '#fff' }">最佳匹配</span>
-                    <span v-else-if="versionBestMatch(ver) === 1"
-                      class="rounded px-2 py-0.5 text-[10px]" :style="{ background: 'var(--accent-600)' + '33', color: 'var(--accent-400)' }">版本匹配</span>
-                    <span class="text-xs" :style="{ color: 'var(--text-muted)' }">{{ ver.date_published.slice(0, 10) }}</span>
-                  </div>
-                  <!-- 支持的平台 -->
-                  <div class="mt-1.5 flex flex-wrap gap-1">
-                    <span v-for="gv in ver.game_versions" :key="gv"
-                      class="rounded px-1.5 py-0.5 text-[10px] font-mono"
-                      :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">{{ gv }}</span>
-                    <span class="mx-1" :style="{ color: 'var(--text-muted)' }">|</span>
-                    <span v-for="ld in ver.loaders" :key="ld"
-                      class="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                      :style="{ background: 'var(--accent-600)' + '22', color: 'var(--accent-400)' }">{{ ld }}</span>
-                  </div>
-                </div>
-
-                <!-- 文件列表 -->
-                <div class="flex flex-col items-end gap-1.5 flex-shrink-0">
-                  <div v-for="file in ver.files" :key="file.file_name" class="flex items-center gap-2">
-                    <span class="text-xs" :style="{ color: 'var(--text-muted)' }">{{ formatSize(file.file_size) }}</span>
-                    <button v-if="installingVersionId !== ver.id"
-                      class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-all active:scale-95"
-                      :style="{ background: 'var(--accent-600)' }"
-                      @click="installVersionFile(ver, file)">
-                      <ArrowDownTrayIcon class="h-3.5 w-3.5" />安装
-                    </button>
-                    <!-- 安装进度 -->
-                    <div v-else class="w-36 space-y-1">
-                      <div class="h-1 rounded-full overflow-hidden" :style="{ background: 'var(--bg-tertiary)' }">
-                        <div class="h-full rounded-full transition-all"
-                          :style="{
-                            width: installProgress.total_bytes > 0 ? Math.min(100, (installProgress.downloaded_bytes / installProgress.total_bytes) * 100) + '%' : '30%',
-                            background: 'var(--accent-500)',
-                          }"></div>
-                      </div>
-                      <div class="text-[10px]" :style="{ color: 'var(--text-muted)' }">
-                        {{ installProgress.total_bytes > 0 ? (installProgress.downloaded_bytes / 1048576).toFixed(1) + ' MB' : '准备中...' }}
-                        {{ installProgress.speed > 0 ? ' · ' + (installProgress.speed / 1048576).toFixed(1) + ' MB/s' : '' }}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 关联模组 / 推荐安装 -->
-        <div v-if="!loadingDeps || detailDeps.length">
-          <div class="flex items-center gap-2 mb-3">
-            <h3 class="text-base font-semibold" :style="{ color: 'var(--text-primary)' }">关联模组</h3>
-            <span v-if="detailDeps.length" class="text-xs rounded-full px-2 py-0.5" :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">{{ detailDeps.length }} 个</span>
-          </div>
-
-          <!-- 依赖加载中 -->
-          <div v-if="loadingDeps" class="flex justify-center py-8">
-            <div class="h-6 w-6 animate-spin rounded-full border-3" :style="{ borderColor: 'var(--bg-tertiary)', borderTopColor: 'var(--accent-500)' }"></div>
-          </div>
-
-          <!-- 无依赖 -->
-          <div v-else-if="!detailDeps.length" class="text-xs py-4" :style="{ color: 'var(--text-muted)' }">该模组暂无关联推荐</div>
-
-          <!-- 依赖列表 -->
-          <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div v-for="dep in detailDeps" :key="dep.project_id"
-              class="flex items-start gap-3 rounded-xl p-3 transition-all hover:opacity-90 cursor-pointer"
-              :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }"
-              @click="viewModDetail({ id: dep.project_id, name: dep.title, logo_url: dep.icon_url, summary: dep.description, author: dep.slug, downloads_count: 0, categories_list: [], latest_version: '' })">
-              <img v-if="dep.icon_url" :src="dep.icon_url" :alt="dep.title"
-                class="h-10 w-10 flex-shrink-0 rounded-lg object-cover" @error="$event.target.style.display='none'" />
-              <div v-else class="h-10 w-10 flex-shrink-0 rounded-lg flex items-center justify-center text-lg"
-                :style="{ background: 'var(--bg-tertiary)' }">📦</div>
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5">
-                  <h4 class="text-sm font-medium truncate" :style="{ color: 'var(--text-primary)' }">{{ dep.title }}</h4>
-                  <span class="text-[10px] rounded px-1 py-0.5 flex-shrink-0"
-                    :style="{ background: depTypeColor(dep.dependency_type) + '22', color: depTypeColor(dep.dependency_type) }">
-                    {{ depTypeLabel(dep.dependency_type) }}
-                  </span>
-                </div>
-                <p class="text-xs mt-0.5 line-clamp-1" :style="{ color: 'var(--text-muted)' }">{{ dep.description }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ModDetailPanel
+        v-if="detailMod"
+        :detail-mod="detailMod"
+        :detail-versions="detailVersions"
+        :detail-deps="detailDeps"
+        :loading-detail="loadingDetail"
+        :loading-deps="loadingDeps"
+        :installing-version-id="installingVersionId"
+        :install-progress="installProgress"
+        :target-version="targetVersion"
+        @back="backToList"
+        @view-mod="viewModDetail"
+        @install-version="installVersionFile"
+      />
 
       <!-- ==================== 在线搜索 Tab ==================== -->
       <div v-else-if="activeTab === 'online'" class="space-y-5">
@@ -734,87 +530,22 @@ onUnmounted(() => { if (unlistenProgress) unlistenProgress(); });
             </div>
           </div>
         </div>
-        <div v-else class="rounded-xl p-8 text-center text-sm" :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }">暂无结果</div>
+        <div v-else class="rounded-xl p-8 text-center text-sm space-y-1" :style="{ background: 'var(--bg-secondary)' }">
+          <p :style="{ color: 'var(--text-muted)' }">未找到匹配的模组</p>
+          <p class="text-xs" :style="{ color: 'var(--text-muted)', opacity: 0.7 }">试试修改筛选条件或搜索关键词</p>
+        </div>
       </div>
 
       <!-- ==================== 已安装 Tab ==================== -->
-      <div v-else class="space-y-3">
-        <div v-if="loadingInstalled" class="flex justify-center py-12">
-          <div class="h-8 w-8 animate-spin rounded-full border-4" :style="{ borderColor: 'var(--bg-tertiary)', borderTopColor: 'var(--accent-500)' }"></div>
-        </div>
-
-        <div v-else-if="!groupedVersions.length" class="rounded-xl p-8 text-center text-sm" :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }">
-          <FolderOpenIcon class="h-10 w-10 mx-auto mb-3 opacity-30" />
-          暂无安装的模组
-        </div>
-
-        <!-- 按版本分组 -->
-        <div v-else v-for="ver in groupedVersions" :key="ver"
-          class="rounded-xl overflow-hidden"
-          :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }">
-          <!-- 版本头部 -->
-          <div class="flex items-center gap-2 px-4 py-3 border-b" :style="{ borderColor: 'var(--border-color)' }">
-            <CubeIcon class="h-4 w-4 flex-shrink-0" :style="{ color: 'var(--accent-400)' }" />
-            <h3 class="text-sm font-semibold flex-1" :style="{ color: 'var(--text-primary)' }">Minecraft {{ ver }}</h3>
-            <span class="text-xs rounded-full px-2 py-0.5" :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">
-              {{ versionModGroups[ver].length }} 个模组
-            </span>
-            <button
-              class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs transition-all active:scale-95"
-              :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-              @click="openModsFolder(ver)" title="打开模组文件夹">
-              <FolderOpenIcon class="h-3.5 w-3.5" />打开文件夹
-            </button>
-          </div>
-
-          <!-- 该版本的模组列表 -->
-          <div class="divide-y" :style="{ borderColor: 'var(--border-color)' }">
-            <div v-for="mod in versionModGroups[ver]" :key="mod.file_path"
-              class="flex items-center gap-4 px-4 py-3 transition-all"
-              :style="{ opacity: mod.disabled ? 0.6 : 1 }">
-              <!-- 图标 -->
-              <div class="h-10 w-10 flex-shrink-0 rounded-lg flex items-center justify-center"
-                :style="{ background: mod.disabled ? 'var(--bg-tertiary)' : 'var(--accent-600)' + '22' }">
-                <CubeIcon class="h-5 w-5" :style="{ color: mod.disabled ? 'var(--text-muted)' : 'var(--accent-400)' }" />
-              </div>
-
-              <!-- 信息 -->
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2">
-                  <h3 class="truncate text-sm font-medium" :style="{ color: 'var(--text-primary)' }">{{ mod.mod_name }}</h3>
-                  <span v-if="mod.mod_version !== '-'" class="text-xs font-mono rounded px-1.5 py-0.5"
-                    :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }">v{{ mod.mod_version }}</span>
-                  <span v-if="mod.disabled" class="text-xs rounded px-1.5 py-0.5"
-                    :style="{ background: '#ef444433', color: '#ef4444' }">已禁用</span>
-                </div>
-                <p class="text-xs mt-0.5" :style="{ color: 'var(--text-muted)' }">{{ mod.file_name }} · {{ formatSize(mod.file_size) }}</p>
-              </div>
-
-              <!-- 操作按钮 -->
-              <div class="flex items-center gap-1.5 flex-shrink-0">
-                <button v-if="mod.disabled"
-                  class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-95 flex items-center gap-1"
-                  :style="{ background: '#22c55e33', color: '#22c55e' }"
-                  @click="toggleMod(mod)">
-                  <CheckCircleIcon class="h-3.5 w-3.5" />启用
-                </button>
-                <button v-else
-                  class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-95 flex items-center gap-1"
-                  :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-                  @click="toggleMod(mod)">
-                  <XCircleIcon class="h-3.5 w-3.5" />禁用
-                </button>
-                <button
-                  class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-95 flex items-center gap-1"
-                  :style="{ background: '#ef444433', color: '#ef4444' }"
-                  @click="deleteModItem(mod)">
-                  <TrashIcon class="h-3.5 w-3.5" />删除
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <InstalledModsList
+        :version-mod-groups="versionModGroups"
+        :grouped-versions="groupedVersions"
+        :loading-installed="loadingInstalled"
+        @toggle="toggleMod"
+        @delete="deleteModItem"
+        @open-folder="openModsFolder"
+        @browse="activeTab = 'online'"
+      />
     </div>
 
     <!-- 右侧分页（仅在线搜索） -->

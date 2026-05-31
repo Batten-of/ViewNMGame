@@ -23,6 +23,8 @@ let unlistenExit = null;
 let appDir = "";
 const showAlphaDialog = ref(false);
 const alphaAgreeing = ref(false);
+const showCrashDialog = ref(false);
+const crashExitCode = ref(0);
 
 onMounted(async () => {
   try {
@@ -40,8 +42,13 @@ onMounted(async () => {
   }
 
   // 监听游戏进程退出
-  unlistenExit = await listen("game-exited", () => {
+  unlistenExit = await listen("game-exited", (event) => {
     store.setGameRunning(false);
+    const code = event.payload?.exit_code;
+    if (code !== 0) {
+      crashExitCode.value = code;
+      showCrashDialog.value = true;
+    }
   });
 
   store.startNetworkMonitor();
@@ -62,6 +69,39 @@ async function agreeAlpha() {
 
 async function rejectAlpha() {
   await invoke("exit_app");
+}
+
+function dismissCrash() {
+  showCrashDialog.value = false;
+}
+
+function goToLogs() {
+  showCrashDialog.value = false;
+  router.push("/logs");
+}
+
+function goToSettings() {
+  showCrashDialog.value = false;
+  router.push("/settings");
+}
+
+async function relaunchAfterCrash() {
+  showCrashDialog.value = false;
+  try {
+    const version = store.selectedVersion;
+    if (!version) { store.toastError("未找到版本信息"); return; }
+    const cfg = await invoke("get_config", { appDir });
+    const result = await invoke("launch_minecraft", {
+      versionId: version,
+      installDir: appDir,
+      javaPath: (cfg.java_path || ""),
+      memoryMb: cfg.memory_mb || 2048,
+      jvmArgs: cfg.jvm_args || "",
+      launchPreset: cfg.launch_preset || "high_quality",
+    });
+    if (result.success) { store.setGameRunning(true); store.toastSuccess(`Minecraft ${version} 已启动`); }
+    else store.toastError("启动失败: " + result.message);
+  } catch (e) { store.toastError("重新启动失败: " + e); }
 }
 
 onUnmounted(() => {
@@ -95,7 +135,7 @@ const navItems = [
         <span class="text-lg font-bold tracking-tight" :style="{ color: 'var(--accent-400)' }">ViewNMGame</span>
       </div>
 
-      <div class="mx-auto flex flex-1 justify-center px-4 max-w-xl">
+      <div class="mx-auto hidden sm:flex flex-1 justify-center px-4 max-w-xl">
         <div class="relative w-full">
           <MagnifyingGlassIcon class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style="color:var(--text-muted)" />
           <input
@@ -149,7 +189,7 @@ const navItems = [
     </div>
 
     <!-- ===== 主体 ===== -->
-    <div class="flex flex-1" :style="{ paddingTop: store.networkOk ? '56px' : '84px' }">
+    <div class="flex flex-1 transition-all duration-300" :style="{ paddingTop: store.networkOk ? '56px' : '84px' }">
       <!-- 左侧导航 -->
       <aside
         class="fixed left-0 top-14 bottom-8 overflow-y-auto border-r transition-all duration-300 ease-in-out z-40"
@@ -164,6 +204,8 @@ const navItems = [
             v-for="item in navItems"
             :key="item.path"
             :to="item.path"
+            :aria-label="item.name"
+            :aria-current="$route.path === item.path ? 'page' : undefined"
             class="group flex items-center gap-3 px-4 py-2.5 text-sm transition-all duration-200 mx-2 rounded-lg"
             :style="{
               color: $route.path === item.path ? 'var(--accent-400)' : 'var(--text-muted)',
@@ -190,13 +232,17 @@ const navItems = [
 
       <!-- 主内容 -->
       <main
-        class="flex-1 overflow-y-auto transition-all duration-300 ease-in-out"
+        class="flex-1 overflow-y-auto pb-8 transition-all duration-300 ease-in-out"
         :style="{
           marginLeft: theme.sidebarCollapsed ? '56px' : '200px',
           background: 'var(--bg-primary)',
         }"
       >
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <transition name="page" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
       </main>
     </div>
 
@@ -214,6 +260,7 @@ const navItems = [
         v-if="showAlphaDialog"
         class="fixed inset-0 z-[200] flex items-center justify-center"
         :style="{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)' }"
+        @keydown.escape="rejectAlpha"
       >
         <div
           class="rounded-2xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden"
@@ -265,6 +312,79 @@ const navItems = [
       </div>
     </teleport>
 
+    <!-- ===== 崩溃恢复弹窗 ===== -->
+    <teleport to="body">
+      <div
+        v-if="showCrashDialog"
+        class="fixed inset-0 z-[200] flex items-center justify-center"
+        :style="{ background: 'rgba(0,0,0,0.65)', backdropFilter: 'blur(4px)' }"
+        @keydown.escape="dismissCrash"
+      >
+        <div
+          class="rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden"
+          :style="{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }"
+        >
+          <div class="px-6 pt-6 pb-4 text-center">
+            <div class="inline-flex items-center gap-2 rounded-full px-4 py-1 text-xs font-bold mb-3"
+              :style="{ background: '#ef444422', color: '#ef4444', border: '1px solid #ef444444' }">
+              <ExclamationTriangleIcon class="h-3.5 w-3.5" />
+              游戏异常退出
+            </div>
+            <h2 class="text-xl font-bold" :style="{ color: 'var(--text-primary)' }">Minecraft 意外退出</h2>
+            <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">
+              退出码: {{ crashExitCode }}
+              <template v-if="crashExitCode === 1"> (常见于模组冲突或内存不足)</template>
+              <template v-else-if="crashExitCode === -1"> (进程异常终止)</template>
+              <template v-else-if="crashExitCode === -1073740791 || crashExitCode === -1073741819"> (可能是显卡驱动问题)</template>
+            </p>
+          </div>
+
+          <div class="px-6 pb-2 space-y-3 text-sm" :style="{ color: 'var(--text-secondary)' }">
+            <p :style="{ color: 'var(--text-muted)' }">游戏似乎没有正常关闭。你可以尝试以下操作：</p>
+            <ul class="space-y-2 text-xs" :style="{ color: 'var(--text-muted)' }">
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">1.</span>
+                直接重新启动游戏（使用相同设置）
+              </li>
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">2.</span>
+                前往设置页面调整 JVM 参数或分配更多内存
+              </li>
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">3.</span>
+                查看日志文件，确定崩溃原因
+              </li>
+            </ul>
+          </div>
+
+          <div class="px-6 pb-4 pt-2 space-y-2">
+            <button
+              class="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-white transition-all active:scale-95"
+              :style="{ background: 'var(--accent-600)' }"
+              @click="relaunchAfterCrash"
+            >重新启动</button>
+            <div class="flex gap-3">
+              <button
+                class="flex-1 rounded-xl px-4 py-2 text-sm transition-all active:scale-95"
+                :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
+                @click="goToSettings"
+              >调整设置</button>
+              <button
+                class="flex-1 rounded-xl px-4 py-2 text-sm transition-all active:scale-95"
+                :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
+                @click="goToLogs"
+              >查看日志</button>
+            </div>
+            <button
+              class="w-full rounded-xl px-4 py-2.5 text-sm transition-all active:scale-95"
+              :style="{ background: 'transparent', color: 'var(--text-muted)' }"
+              @click="dismissCrash"
+            >我知道了</button>
+          </div>
+        </div>
+      </div>
+    </teleport>
+
     <!-- ===== Toast 通知 ===== -->
     <div class="fixed top-16 right-4 z-[100] flex flex-col gap-2 max-w-sm">
       <transition-group name="toast">
@@ -293,4 +413,9 @@ const navItems = [
 .toast-leave-active { transition: all 0.2s ease-in; }
 .toast-enter-from { opacity: 0; transform: translateX(40px); }
 .toast-leave-to { opacity: 0; transform: translateX(40px); }
+
+.page-enter-active { transition: all 0.2s ease-out; }
+.page-leave-active { transition: all 0.15s ease-in; }
+.page-enter-from { opacity: 0; transform: translateY(8px); }
+.page-leave-to { opacity: 0; transform: translateY(-8px); }
 </style>

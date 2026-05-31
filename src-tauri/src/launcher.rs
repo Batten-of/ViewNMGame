@@ -5,6 +5,13 @@ use tauri::Emitter;
 
 static GAME_PID: Mutex<Option<u32>> = Mutex::new(None);
 
+fn game_pid_lock() -> std::sync::MutexGuard<'static, Option<u32>> {
+    GAME_PID.lock().unwrap_or_else(|e| {
+        // 锁中毒：前一个持有者 panic 了，恢复锁继续使用
+        e.into_inner()
+    })
+}
+
 #[derive(serde::Serialize)]
 pub struct LaunchResult {
     pub success: bool,
@@ -53,7 +60,7 @@ pub async fn launch_minecraft(
     // 检查游戏版本对应的 JDK 版本
     let required_jdk = check_required_jdk(&version_id, &meta);
     let java_version = detect_java_version(&java_exe);
-    let java_major = java_version.unwrap_or(if required_jdk.is_some() { required_jdk.unwrap() } else { 8 });
+    let java_major = java_version.unwrap_or(required_jdk.unwrap_or(8));
     if let Some(req) = required_jdk {
         if let Some(actual) = java_version {
             if actual < req - 1 || actual > req + 1 {
@@ -78,16 +85,11 @@ pub async fn launch_minecraft(
     let screen = crate::optimize::get_primary_screen(&app);
     let window_args = crate::optimize::build_window_args(&screen);
 
-    // options.txt — 首次启动时设置默认语言和窗口大小
+    // options.txt — 首次启动注入优化后的游戏配置
     let options_path = version_path.join("options.txt");
     if !options_path.exists() {
-        let _ = std::fs::write(
-            &options_path,
-            format!(
-                "lang:zh_CN\nfullscreen:false\noverrideWidth:{}\noverrideHeight:{}\n",
-                screen.width, screen.height,
-            )
-        );
+        let opts = crate::optimize::build_options_txt(&preset, &screen);
+        let _ = std::fs::write(&options_path, opts);
     }
 
     let mut cmd = Command::new(&java_exe);
@@ -127,6 +129,9 @@ pub async fn launch_minecraft(
     if let Ok(log_file) = std::fs::File::create(&log_path) {
         let out = log_file.try_clone().ok();
         let err = log_file.try_clone().ok();
+        if out.is_none() || err.is_none() {
+            crate::logs::log_with_app(&app, "WARN", "Launcher", "无法克隆游戏日志文件句柄，游戏输出将不写入文件").await;
+        }
         cmd.stdout(out.map(Stdio::from).unwrap_or(Stdio::null()))
            .stderr(err.map(Stdio::from).unwrap_or(Stdio::null()));
     }
@@ -134,20 +139,21 @@ pub async fn launch_minecraft(
     match cmd.spawn() {
         Ok(mut child) => {
             let pid = child.id();
-            *GAME_PID.lock().unwrap() = Some(pid);
+            *game_pid_lock() = Some(pid);
 
             // ---- 进程优先级优化（Windows）----
             #[cfg(target_os = "windows")]
             {
                 use std::os::windows::io::AsRawHandle;
-                // 提升游戏进程优先级到高
+                // ABOVE_NORMAL: 比普通进程高但不会抢占音频驱动
+                // HIGH 会在加载世界时抢音频线程导致爆音
                 unsafe {
                     let handle = std::mem::transmute::<_, *mut std::ffi::c_void>(child.as_raw_handle());
-                    const HIGH_PRIORITY_CLASS: u32 = 0x00000080;
+                    const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x00008000;
                     extern "system" {
                         fn SetPriorityClass(handle: *mut std::ffi::c_void, priority: u32) -> i32;
                     }
-                    SetPriorityClass(handle, HIGH_PRIORITY_CLASS);
+                    SetPriorityClass(handle, ABOVE_NORMAL_PRIORITY_CLASS);
                 }
             }
 
@@ -160,11 +166,20 @@ pub async fn launch_minecraft(
                 .join(" ");
             // 后台监控进程退出
             tokio::spawn(async move {
-                let _ = child.wait();
-                *GAME_PID.lock().unwrap() = None;
-                let _ = app_clone.emit("game-exited", pid);
+                let exit_code = match child.wait() {
+                    Ok(status) => status.code().unwrap_or(-1),
+                    Err(e) => {
+                        crate::logs::log_with_app(&app_clone, "ERROR", "Launcher", &format!("游戏进程等待失败: {}", e)).await;
+                        -1
+                    }
+                };
+                *game_pid_lock() = None;
+                let payload = serde_json::json!({ "exit_code": exit_code });
+                if let Err(e) = app_clone.emit("game-exited", payload) {
+                    crate::logs::log_with_app(&app_clone, "ERROR", "Launcher", &format!("发送游戏退出事件失败: {}", e)).await;
+                }
                 crate::logs::log_with_app(&app_clone, "INFO", "Launcher",
-                    &format!("Minecraft 进程 {} 已退出", pid)).await;
+                    &format!("Minecraft 进程 {} 已退出, 退出码={}", pid, exit_code)).await;
             });
             crate::logs::log_with_app(&app, "INFO", "Launcher",
                 &format!("Minecraft {} 已启动, PID={}, Java={}, 内存={}MB, 预设={}, 屏幕={}x{}, GC={}",
@@ -185,8 +200,8 @@ pub async fn launch_minecraft(
 }
 
 #[tauri::command]
-pub async fn stop_minecraft() -> LaunchResult {
-    let pid = *GAME_PID.lock().unwrap();
+pub async fn stop_minecraft(app: tauri::AppHandle) -> LaunchResult {
+    let pid = *game_pid_lock();
     if let Some(p) = pid {
         let killed = if cfg!(target_os = "windows") {
             let mut tk = Command::new("taskkill");
@@ -200,6 +215,9 @@ pub async fn stop_minecraft() -> LaunchResult {
             Command::new("kill").arg(p.to_string()).output()
                 .map(|o| o.status.success()).unwrap_or(false)
         };
+        if !killed {
+            crate::logs::log_with_app(&app, "WARN", "Launcher", &format!("无法强制关闭游戏进程 PID={}", p)).await;
+        }
         if killed {
             return LaunchResult { success: true, message: format!("游戏进程 {} 已关闭", p), pid: None };
         }

@@ -120,8 +120,53 @@ fn save_jdk_path(app: &tauri::AppHandle, path: &str) {
             } else {
                 cfg["installed_jdks"] = serde_json::json!([path]);
             }
-            let _ = std::fs::write(&config_path, serde_json::to_string_pretty(&cfg).unwrap());
+            if let Ok(json_str) = serde_json::to_string_pretty(&cfg) {
+                let _ = std::fs::write(&config_path, json_str);
+            }
         }
+    }
+}
+
+/// 递归扫描目录，查找 java.exe（深度限制 2 层）
+fn scan_dir_for_java(dir: &PathBuf, depth: u32) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if depth > 2 || !dir.exists() { return found; }
+    let exe = if cfg!(target_os = "windows") { "java.exe" } else { "java" };
+    let direct = dir.join("bin").join(exe);
+    if direct.exists() { found.push(direct); }
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let bin = p.join("bin").join(exe);
+                if bin.exists() { found.push(bin); }
+                else { found.extend(scan_dir_for_java(&p, depth + 1)); }
+            }
+        }
+    }
+    found
+}
+
+/// 通过 where 命令查找所有 PATH 中的 java.exe
+fn find_java_in_path() -> Vec<PathBuf> {
+    if !cfg!(target_os = "windows") { return Vec::new(); }
+    let mut wcmd = Command::new("where");
+    wcmd.arg("java");
+    wcmd.stdout(std::process::Stdio::piped());
+    wcmd.stderr(std::process::Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        wcmd.creation_flags(0x08000000);
+    }
+    if let Ok(out) = wcmd.output() {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| PathBuf::from(l.trim().to_string()))
+            .filter(|p| p.exists())
+            .collect()
+    } else {
+        Vec::new()
     }
 }
 
@@ -129,62 +174,71 @@ fn save_jdk_path(app: &tauri::AppHandle, path: &str) {
 async fn detect_system_jdks_inner(app: &tauri::AppHandle) -> Vec<DetectedJdk> {
     let mut results = Vec::new();
 
-    // 1. 平台自管的便携 JDK（优先级最高）
-    let portable_dir = app.path().app_data_dir().map(|p| p.join("jdk").join("portable")).unwrap_or_default();
-    if portable_dir.exists() {
-        if let Ok(entries) = std::fs::read_dir(&portable_dir) {
-            for entry in entries.flatten() {
-                if entry.path().is_dir() {
-                    if let Some(java) = find_java(&entry.path()) {
-                        if let Ok(ver) = detect_java_version(&java.to_string_lossy()) {
-                            let major = parse_major(&ver);
-                            results.push(DetectedJdk {
-                                path: java.to_string_lossy().to_string(),
-                                version: ver, major,
-                                source: "platform".to_string(),
-                            });
-                        }
-                    }
-                }
-            }
+    let mut add_jdk = |path: &str, source: &str| {
+        if results.iter().any(|r: &DetectedJdk| r.path == path) { return; }
+        if let Ok(ver) = detect_java_version(path) {
+            let major = parse_major(&ver);
+            results.push(DetectedJdk { path: path.to_string(), version: ver, major, source: source.to_string() });
         }
+    };
+
+    // 1. 平台自管的便携 JDK
+    let portable_dir = app.path().app_data_dir().map(|p| p.join("jdk").join("portable")).unwrap_or_default();
+    for java in scan_dir_for_java(&portable_dir, 0) {
+        add_jdk(&java.to_string_lossy(), "platform");
     }
 
     // 2. JAVA_HOME 环境变量
     if let Ok(jh) = std::env::var("JAVA_HOME") {
         let test = format!(r"{}\bin\java.exe", jh.trim_end_matches('\\'));
-        if let Ok(ver) = detect_java_version(&test) {
-            let major = parse_major(&ver);
-            if !results.iter().any(|r| r.path == test) {
-                results.push(DetectedJdk { path: test, version: ver, major, source: "system".to_string() });
+        add_jdk(&test, "system");
+    }
+
+    // 3. 所有 PATH 中的 java（用 where 返回全部匹配）
+    for p in find_java_in_path() {
+        add_jdk(&p.to_string_lossy(), "system");
+    }
+
+    // 4. 扫描 Windows 常见 JDK 安装目录
+    let common_dirs: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Program Files\Java"),
+        PathBuf::from(r"C:\Program Files\Eclipse Adoptium"),
+        PathBuf::from(r"C:\Program Files\Eclipse Foundation"),
+        PathBuf::from(r"C:\Program Files\Microsoft"),
+        PathBuf::from(r"C:\Program Files\OpenJDK"),
+        PathBuf::from(r"C:\Program Files\BellSoft"),
+        PathBuf::from(r"C:\Program Files\Zulu"),
+        PathBuf::from(r"C:\Program Files\AdoptOpenJDK"),
+        PathBuf::from(r"C:\Program Files\Oracle\Java"),
+        PathBuf::from(r"C:\Program Files (x86)\Java"),
+        PathBuf::from(r"C:\Program Files\Semeru"),
+        PathBuf::from(r"C:\Program Files\GraalVM"),
+        PathBuf::from(r"C:\Program Files\ojdkbuild"),
+        PathBuf::from(r"C:\Program Files\RedHat"),
+    ];
+    for dir in &common_dirs {
+        for java in scan_dir_for_java(dir, 0) {
+            add_jdk(&java.to_string_lossy(), "system");
+        }
+    }
+
+    // 5. 扫描 JDK 常见手动安装/解压位置（用户目录）
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        let user_dirs: Vec<PathBuf> = vec![
+            PathBuf::from(&home).join(".jdks"),
+            PathBuf::from(&home).join("jdks"),
+            PathBuf::from(&home).join("java"),
+            PathBuf::from(&home).join(".sdkman"),
+            PathBuf::from(&home).join("scoop").join("apps"),
+        ];
+        for dir in &user_dirs {
+            for java in scan_dir_for_java(dir, 0) {
+                add_jdk(&java.to_string_lossy(), "system");
             }
         }
     }
 
-    // 3. PATH 中的 java
-    if let Ok(ver) = detect_java_version("java") {
-        let major = parse_major(&ver);
-        let java_path = if cfg!(target_os = "windows") {
-            let mut wcmd = Command::new("where");
-            wcmd.arg("java");
-            wcmd.stdout(std::process::Stdio::piped());
-            wcmd.stderr(std::process::Stdio::piped());
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                wcmd.creation_flags(0x08000000);
-            }
-            wcmd.output().ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-                .unwrap_or_else(|| "java".to_string())
-        } else { "java".to_string() };
-        if !results.iter().any(|r| r.path == java_path) {
-            results.push(DetectedJdk { path: java_path, version: ver, major, source: "system".to_string() });
-        }
-    }
-
-    // 4. 配置中的已安装 JDK
+    // 6. 配置中记录的已安装 JDK
     let config_path = app.path().app_data_dir().map(|p| p.join("config.json")).unwrap_or_default();
     if config_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&config_path) {
@@ -192,11 +246,8 @@ async fn detect_system_jdks_inner(app: &tauri::AppHandle) -> Vec<DetectedJdk> {
                 if let Some(installed) = cfg.get("installed_jdks").and_then(|v| v.as_array()) {
                     for val in installed {
                         let p = val.as_str().unwrap_or("");
-                        if !p.is_empty() && !results.iter().any(|r| r.path == p) {
-                            if let Ok(ver) = detect_java_version(p) {
-                                let major = parse_major(&ver);
-                                results.push(DetectedJdk { path: p.to_string(), version: ver, major, source: "platform".to_string() });
-                            }
+                        if !p.is_empty() {
+                            add_jdk(p, "platform");
                         }
                     }
                 }
@@ -245,11 +296,26 @@ pub async fn ensure_jdk_for_version(
             let c = reqwest::Client::builder().user_agent(UA).build().map_err(|e| e.to_string())?;
             let r = c.get("https://api.github.com/repos/adoptium/temurin8-binaries/releases/latest")
                 .header("User-Agent", UA).send().await.map_err(|e| e.to_string())?;
-            let t = r.text().await.unwrap_or_default();
-            let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
+            let t = r.text().await.unwrap_or_else(|e| {
+                let app_clone = app.clone();
+                tokio::spawn(async move {
+                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK", &format!("读取 Adoptium API 响应失败: {}", e)).await;
+                });
+                String::new()
+            });
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_else(|e| {
+                let app_clone = app.clone();
+                tokio::spawn(async move {
+                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK", &format!("解析 Adoptium API 响应失败: {}", e)).await;
+                });
+                serde_json::Value::Null
+            });
             let a = v.get("assets").and_then(|x| x.as_array()).cloned().unwrap_or_default();
             let u = a.iter().find(|a| a.get("name").and_then(|n| n.as_str()).unwrap_or("").contains("x64_windows") && a.get("name").and_then(|n| n.as_str()).unwrap_or("").ends_with(".zip"))
                 .and_then(|a| a.get("browser_download_url").and_then(|u| u.as_str())).unwrap_or("").to_string();
+            if u.is_empty() {
+                crate::logs::log_with_app(&app, "ERROR", "JDK", "未找到 Adoptium JDK 8 Windows x64 下载链接").await;
+            }
             (u, "jdk8.zip".to_string())
         }
     };

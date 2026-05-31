@@ -14,6 +14,9 @@ const appDir = ref("");
 const installedItems = ref([]);
 const loading = ref(false);
 const downloading = ref(false);
+const launching = ref("");
+const stopping = ref(false);
+const repairingVersion = ref("");
 let unlisten = null;
 
 // ===== 已安装版本 =====
@@ -68,12 +71,14 @@ watch(() => store.downloadQueue.map(q => q.status), () => {
 // ===== JDK 管理 =====
 // ===== 修复完整性 =====
 async function repairVersion(name) {
+  repairingVersion.value = name;
   try {
     store.toastInfo(`开始修复 ${name}...`);
     await invoke("repair_version", { versionId: name, installDir: appDir.value });
     store.toastSuccess(`${name} 修复完成`);
     await loadInstalled();
   } catch (e) { store.toastError("修复失败: " + e); }
+  finally { repairingVersion.value = ""; }
 }
 
 // ===== JDK 管理 =====
@@ -84,7 +89,7 @@ async function detectJdks() {
     detectedJdks.value = await invoke("detect_system_jdks");
     const cfg = await invoke("get_config", { appDir: appDir.value });
     if (cfg.jdk_map) versionJdkMap.value = cfg.jdk_map;
-  } catch (_) {}
+  } catch (e) { store.toastError("检测 JDK 失败: " + e); }
 }
 
 async function setVersionJdk(versionId, jdkPath) {
@@ -99,6 +104,7 @@ async function setVersionJdk(versionId, jdkPath) {
 
 // ===== 带 JDK 选择的启动 =====
 async function launchWithJdk(versionName) {
+  launching.value = versionName;
   store.setSelectedVersion(versionName);
   const jdkPath = versionJdkMap.value[versionName] || "";
   try {
@@ -112,12 +118,15 @@ async function launchWithJdk(versionName) {
     if (result.success) { store.setGameRunning(true); store.toastSuccess(`Minecraft ${versionName} 已启动`); }
     else store.toastError("启动失败: " + result.message);
   } catch (e) { store.toastError("启动异常: " + e); }
+  finally { launching.value = ""; }
 }
 
 // ===== 启动/关闭 =====
 async function stopGame() {
+  stopping.value = true;
   try { await invoke("stop_minecraft"); store.setGameRunning(false); }
-  catch (e) { console.error("关闭失败:", e); }
+  catch (e) { store.toastError("关闭游戏失败: " + e); }
+  finally { stopping.value = false; }
 }
 async function openVersionFolder(item) {
   try {
@@ -131,12 +140,7 @@ async function deleteItem(item) {
   catch (e) { store.toastError("删除失败: " + e); }
 }
 
-function formatSize(bytes) {
-  if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GB";
-  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
-  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
-  return bytes + " B";
-}
+import { formatSize } from "../utils/format";
 
 // ===== Mod Loader 安装 =====
 const loaderTarget = ref("");
@@ -282,9 +286,9 @@ onUnmounted(() => { if (unlisten) unlisten(); });
       :style="{ background: 'color-mix(in srgb, var(--success) 15%, transparent)', color: 'var(--success)' }">
       <span class="inline-block h-2 w-2 rounded-full" :style="{ background: 'var(--success)' }"></span>
       游戏运行中（{{ store.selectedVersion }}）
-      <button class="ml-auto flex items-center gap-1 rounded px-3 py-1 text-xs text-white transition-all active:scale-95"
-        :style="{ background: 'var(--danger)' }" @click="stopGame">
-        <StopIcon class="h-3.5 w-3.5" /> 关闭游戏
+      <button class="ml-auto flex items-center gap-1 rounded px-3 py-1 text-xs text-white transition-all active:scale-95 disabled:opacity-50"
+        :style="{ background: 'var(--danger)' }" :disabled="stopping" @click="stopGame">
+        <StopIcon class="h-3.5 w-3.5" /> {{ stopping ? '关闭中...' : '关闭游戏' }}
       </button>
     </div>
 
@@ -298,17 +302,21 @@ onUnmounted(() => { if (unlisten) unlisten(); });
           <FolderOpenIcon class="h-5 w-5 flex-shrink-0" :style="{ color: 'var(--accent-400)' }" />
           <span class="text-base font-semibold" :style="{ color: 'var(--text-primary)' }">{{ item.name }}</span>
           <span class="text-sm font-mono" :style="{ color: 'var(--text-muted)' }">{{ formatSize(item.size) }}</span>
-          <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
-            :style="{ background: 'var(--accent-600)' }" @click="repairVersion(item.name)" title="修复游戏完整性"
-          ><TrashIcon class="h-3.5 w-3.5" />修复</button>
+          <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95 disabled:opacity-50"
+            :style="{ background: 'var(--accent-600)' }"
+            :disabled="repairingVersion === item.name"
+            @click="repairVersion(item.name)" title="修复游戏完整性"
+          ><TrashIcon class="h-3.5 w-3.5" />{{ repairingVersion === item.name ? '修复中...' : '修复' }}</button>
           <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
             :style="{ background: 'var(--danger)' }" @click="deleteItem(item)"><TrashIcon class="h-3.5 w-3.5" />删除</button>
           <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs transition-all active:scale-95"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
             @click="openVersionFolder(item)"><FolderOpenIcon class="h-3.5 w-3.5" />打开文件夹</button>
           <button v-if="!store.gameRunning"
-            class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
-            :style="{ background: 'var(--accent-600)' }" @click="launchWithJdk(item.name)"><PlayIcon class="h-3.5 w-3.5" />启动</button>
+            class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95 disabled:opacity-50"
+            :style="{ background: 'var(--accent-600)' }"
+            :disabled="launching === item.name"
+            @click="launchWithJdk(item.name)"><PlayIcon class="h-3.5 w-3.5" />{{ launching === item.name ? '启动中...' : '启动' }}</button>
           <button
             class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs transition-all active:scale-95"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--accent-400)' }"
@@ -387,17 +395,21 @@ onUnmounted(() => { if (unlisten) unlisten(); });
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
           >Mod</span>
           <span class="text-sm font-mono" :style="{ color: 'var(--text-muted)' }">{{ formatSize(item.size) }}</span>
-          <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
-            :style="{ background: 'var(--accent-600)' }" @click="repairVersion(item.name)" title="修复游戏完整性"
-          ><TrashIcon class="h-3.5 w-3.5" />修复</button>
+          <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95 disabled:opacity-50"
+            :style="{ background: 'var(--accent-600)' }"
+            :disabled="repairingVersion === item.name"
+            @click="repairVersion(item.name)" title="修复游戏完整性"
+          ><TrashIcon class="h-3.5 w-3.5" />{{ repairingVersion === item.name ? '修复中...' : '修复' }}</button>
           <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
             :style="{ background: 'var(--danger)' }" @click="deleteItem(item)"><TrashIcon class="h-3.5 w-3.5" />删除</button>
           <button class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs transition-all active:scale-95"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
             @click="openVersionFolder(item)"><FolderOpenIcon class="h-3.5 w-3.5" />打开文件夹</button>
           <button v-if="!store.gameRunning"
-            class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95"
-            :style="{ background: 'var(--accent-600)' }" @click="launchWithJdk(item.name)"><PlayIcon class="h-3.5 w-3.5" />启动</button>
+            class="flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-white transition-all active:scale-95 disabled:opacity-50"
+            :style="{ background: 'var(--accent-600)' }"
+            :disabled="launching === item.name"
+            @click="launchWithJdk(item.name)"><PlayIcon class="h-3.5 w-3.5" />{{ launching === item.name ? '启动中...' : '启动' }}</button>
         </div>
         <div class="grid grid-cols-4 gap-px" :style="{ background: 'var(--border-color)' }">
           <div class="p-3 text-center" :style="{ background: 'var(--bg-secondary)' }">
@@ -440,8 +452,21 @@ onUnmounted(() => { if (unlisten) unlisten(); });
     </div>
 
     <div v-if="!vanillaVersions.length && !moddedVersions.length && !loading"
-      class="rounded-xl p-8 text-center text-sm" :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }">
-      暂无下载任务和已安装版本
+      class="rounded-xl p-8 text-center space-y-4" :style="{ background: 'var(--bg-secondary)' }">
+      <div class="h-16 w-16 mx-auto rounded-2xl flex items-center justify-center" :style="{ background: 'var(--bg-tertiary)' }">
+        <FolderOpenIcon class="h-8 w-8" :style="{ color: 'var(--text-muted)' }" />
+      </div>
+      <div>
+        <p class="text-sm font-medium" :style="{ color: 'var(--text-primary)' }">还没有安装任何版本</p>
+        <p class="text-xs mt-1" :style="{ color: 'var(--text-muted)' }">前往游戏管理页面，下载 Minecraft 原版或安装 Mod Loader</p>
+      </div>
+      <router-link
+        to="/games"
+        class="inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-sm font-medium text-white transition-all active:scale-95"
+        :style="{ background: 'var(--accent-600)' }"
+      >
+        <ArrowDownTrayIcon class="h-4 w-4" />前往游戏管理
+      </router-link>
     </div>
 
     <!-- JDK 管理已集成到游戏下载流程中，不再单独展示 -->
