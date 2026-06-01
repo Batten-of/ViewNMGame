@@ -30,6 +30,7 @@ impl DailyFileWriter {
                 return f.try_clone().unwrap();
             }
         }
+        std::fs::create_dir_all(&self.dir).ok();
         let path = std::path::PathBuf::from(&self.dir).join(format!("viewnm.{}.log", today));
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)
             .unwrap_or_else(|_| std::fs::File::create(&path).unwrap());
