@@ -11,7 +11,7 @@ hero:
   actions:
     - theme: brand
       text: ⬇ 下载 Windows x64
-      link: https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.0_x64-setup.exe
+      link: https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.1_x64-setup.exe
     - theme: alt
       text: 快速开始
       link: /guide/
@@ -50,12 +50,12 @@ features:
 ## 立即下载
 
 <div class="download-grid">
-  <a class="download-card primary" href="https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.0_x64-setup.exe">
+  <a class="download-card primary" href="https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.1_x64-setup.exe">
     <span class="download-icon">⬇</span>
     <span class="download-title">Windows x64 安装包</span>
     <span class="download-meta">v0.2.1 · NSIS · ~15MB</span>
   </a>
-  <a class="download-card" href="https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.0_x64_en-US.msi">
+  <a class="download-card" href="https://github.com/Batten-of/ViewNMGame/releases/download/v0.2.1/ViewNMGame_0.2.1_x64_en-US.msi">
     <span class="download-icon">📦</span>
     <span class="download-title">Windows x64 MSI</span>
     <span class="download-meta">v0.2.1 · MSI · ~15MB</span>
