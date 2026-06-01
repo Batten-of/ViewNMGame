@@ -314,7 +314,7 @@ const navItems = [
               先锋测试 A 测
             </div>
             <h2 class="text-xl font-bold" :style="{ color: 'var(--text-primary)' }">ViewNMGame 启动器</h2>
-            <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">v0.2.0.1 · 内部先锋测试</p>
+            <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">v0.2.1 · 内部先锋测试</p>
           </div>
 
           <!-- 内容 -->
