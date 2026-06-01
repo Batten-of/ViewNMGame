@@ -6,6 +6,7 @@ export const useAppStore = defineStore("app", {
     gameRunning: false,
     selectedVersion: "",
     versionList: [],
+    jdkCache: { data: null, time: 0 },
     downloadQueue: [],
     toasts: [],
     toastId: 0,
@@ -74,8 +75,8 @@ export const useAppStore = defineStore("app", {
       this.toasts.push({ id, message, type, duration });
       setTimeout(() => { this.toasts = this.toasts.filter((t) => t.id !== id); }, duration);
     },
-    toastSuccess(msg) { this.toast(msg, "success"); },
-    toastError(msg) { this.toast(msg, "error", 6000); },
-    toastInfo(msg) { this.toast(msg, "info"); },
+    toastSuccess(msg) { this.toast(msg, "success"); invoke("log_event", { level:"INFO", module:"UI", message: `✅ ${msg}` }).catch(()=>{}); },
+    toastError(msg) { this.toast(msg, "error", 6000); invoke("log_event", { level:"ERROR", module:"UI", message: msg }).catch(()=>{}); },
+    toastInfo(msg) { this.toast(msg, "info"); invoke("log_event", { level:"INFO", module:"UI", message: msg }).catch(()=>{}); },
   },
 });

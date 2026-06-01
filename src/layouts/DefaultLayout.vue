@@ -11,7 +11,7 @@ import {
   ClipboardDocumentListIcon, Cog6ToothIcon,
   UserCircleIcon, MagnifyingGlassIcon,
   ArrowDownTrayIcon, Bars3Icon,
-  SunIcon, PhotoIcon, WifiIcon,
+  SunIcon, PhotoIcon, WifiIcon, LinkIcon,
   ExclamationTriangleIcon,
 } from "@heroicons/vue/24/outline";
 
@@ -25,6 +25,8 @@ const showAlphaDialog = ref(false);
 const alphaAgreeing = ref(false);
 const showCrashDialog = ref(false);
 const crashExitCode = ref(0);
+const crashAnalysis = ref(null);
+const crashFixing = ref(false);
 
 onMounted(async () => {
   try {
@@ -48,6 +50,15 @@ onMounted(async () => {
     if (code !== 0) {
       crashExitCode.value = code;
       showCrashDialog.value = true;
+      crashAnalysis.value = null;
+      // 异步分析崩溃日志（用事件携带的版本号）
+      const crashVersionId = event.payload?.version_id || store.selectedVersion;
+      if (appDir && crashVersionId) {
+        const vd = appDir + "/MC_versions/" + crashVersionId;
+        invoke("analyze_crash_log", { versionDir: vd }).then(r => {
+          crashAnalysis.value = r;
+        }).catch(() => {});
+      }
     }
   });
 
@@ -73,6 +84,26 @@ async function rejectAlpha() {
 
 function dismissCrash() {
   showCrashDialog.value = false;
+  crashAnalysis.value = null;
+}
+
+async function autoFixSuggestion(suggestion) {
+  if (!suggestion.auto_fixable || crashFixing.value) return;
+  crashFixing.value = true;
+  try {
+    const vd = appDir + "/MC_versions/" + (store.selectedVersion || "");
+    if (suggestion.action === "install" || suggestion.action === "replace") {
+      const modId = suggestion.mod_id || suggestion.mod_name;
+      await invoke("install_to_directory", {
+        modId, gameVersionStr: null,
+        versionDir: vd, subDir: "mods", loader: null,
+      });
+      store.toastSuccess(`已安装: ${suggestion.mod_name}`);
+    } else if (suggestion.action === "update_loader") {
+      store.toastInfo("请手动更新 Fabric Loader: " + suggestion.mod_name);
+    }
+  } catch (e) { store.toastError("修复失败: " + e); }
+  finally { crashFixing.value = false; }
 }
 
 function goToLogs() {
@@ -116,6 +147,7 @@ const navItems = [
   { name: "下载管理", path: "/downloads", icon: ArrowDownTrayIcon },
   { name: "光影管理", path: "/shaders", icon: SunIcon },
   { name: "资源包", path: "/resourcepacks", icon: PhotoIcon },
+  { name: "V-Link 联机", path: "/vlink", icon: LinkIcon },
   { name: "组合包安装", path: "/packs", icon: ArchiveBoxIcon },
   { name: "皮肤设置", path: "/skins", icon: PaintBrushIcon },
   { name: "日志查看", path: "/logs", icon: ClipboardDocumentListIcon },
@@ -142,7 +174,6 @@ const navItems = [
             type="text" placeholder="搜索..."
             class="w-full rounded-lg py-2 pl-10 pr-4 text-sm outline-none"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }"
-            readonly
           />
         </div>
       </div>
@@ -174,11 +205,20 @@ const navItems = [
       </div>
     </header>
 
-    <!-- 网络状态横幅 -->
+    <!-- QQ 反馈群横幅 -->
+    <div class="fixed top-14 left-0 right-0 z-40 flex items-center justify-center gap-2 px-4 py-1.5 text-xs"
+      style="background: linear-gradient(135deg, #12b7f5, #0d8ed9); color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.2);">
+      <span>💬 遇到问题？加入官方反馈 QQ 群：<b>527872467</b></span>
+      <button class="rounded px-2 py-0.5 text-[10px] font-bold underline opacity-90 hover:opacity-100 active:scale-95"
+        @click="navigator.clipboard.writeText('527872467'); store.toastSuccess('QQ 群号已复制')">复制群号</button>
+    </div>
+
+    <!-- 网络状态横幅（QQ 横幅下方） -->
     <div
       v-if="!store.networkOk"
-      class="fixed top-14 left-0 right-0 z-40 flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-medium"
+      class="fixed z-40 flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-medium left-0 right-0"
       :style="{
+        top: '84px',
         background: store.networkLatency > 0 ? '#f59e0b' : '#ef4444',
         color: '#fff',
       }"
@@ -189,7 +229,7 @@ const navItems = [
     </div>
 
     <!-- ===== 主体 ===== -->
-    <div class="flex flex-1 transition-all duration-300" :style="{ paddingTop: store.networkOk ? '56px' : '84px' }">
+    <div class="flex flex-1 transition-all duration-300" :style="{ paddingTop: store.networkOk ? '84px' : '112px' }">
       <!-- 左侧导航 -->
       <aside
         class="fixed left-0 top-14 bottom-8 overflow-y-auto border-r transition-all duration-300 ease-in-out z-40"
@@ -274,7 +314,7 @@ const navItems = [
               先锋测试 A 测
             </div>
             <h2 class="text-xl font-bold" :style="{ color: 'var(--text-primary)' }">ViewNMGame 启动器</h2>
-            <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">版本 0.1.0 · 内部先锋测试</p>
+            <p class="text-sm mt-1" :style="{ color: 'var(--text-muted)' }">v0.2.0.1 · 内部先锋测试</p>
           </div>
 
           <!-- 内容 -->
@@ -339,21 +379,32 @@ const navItems = [
             </p>
           </div>
 
-          <div class="px-6 pb-2 space-y-3 text-sm" :style="{ color: 'var(--text-secondary)' }">
-            <p :style="{ color: 'var(--text-muted)' }">游戏似乎没有正常关闭。你可以尝试以下操作：</p>
+          <!-- 崩溃分析结果 -->
+          <div v-if="crashAnalysis && crashAnalysis.suggestions.length" class="px-6 pb-2 space-y-2">
+            <div class="rounded-lg p-3 text-sm font-bold"
+              :style="{ background:'#f59e0b22', color:'#f59e0b', border:'1px solid #f59e0b44' }">
+              ⚠ {{ crashAnalysis.summary }}
+            </div>
+            <div v-for="(s, i) in crashAnalysis.suggestions" :key="i"
+              class="rounded-lg p-3 text-sm"
+              :style="{ background:'var(--bg-tertiary)', border:'1px solid var(--border-color)' }">
+              <p class="text-heading font-medium">{{ s.reason }}</p>
+              <p v-if="s.target_version" class="text-xs text-faded mt-1">目标版本: {{ s.target_version }}</p>
+              <button v-if="s.auto_fixable"
+                class="mt-2 rounded-lg px-4 py-1.5 text-xs font-bold text-white transition-all active:scale-95 disabled:opacity-50"
+                :style="{ background: crashFixing ? '#6b7280' : '#22c55e' }"
+                :disabled="crashFixing"
+                @click="autoFixSuggestion(s)">
+                {{ crashFixing ? '修复中...' : '🔧 一键修复: ' + s.mod_name }}
+              </button>
+            </div>
+          </div>
+          <div v-else class="px-6 pb-2 space-y-3 text-sm" :style="{ color: 'var(--text-secondary)' }">
+            <p :style="{ color: 'var(--text-muted)' }">游戏没有正常关闭。你可以尝试以下操作：</p>
             <ul class="space-y-2 text-xs" :style="{ color: 'var(--text-muted)' }">
-              <li class="flex items-start gap-2">
-                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">1.</span>
-                直接重新启动游戏（使用相同设置）
-              </li>
-              <li class="flex items-start gap-2">
-                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">2.</span>
-                前往设置页面调整 JVM 参数或分配更多内存
-              </li>
-              <li class="flex items-start gap-2">
-                <span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">3.</span>
-                查看日志文件，确定崩溃原因
-              </li>
+              <li class="flex items-start gap-2"><span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">1.</span>直接重新启动游戏</li>
+              <li class="flex items-start gap-2"><span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">2.</span>调整 JVM 参数或分配更多内存</li>
+              <li class="flex items-start gap-2"><span class="mt-0.5" :style="{ color: 'var(--accent-400)' }">3.</span>查看日志文件</li>
             </ul>
           </div>
 

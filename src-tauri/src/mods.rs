@@ -466,10 +466,9 @@ pub async fn get_project_dependencies(
         return Ok(Vec::new());
     }
 
-    let body: MRDependencyResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析依赖列表失败: {}", e))?;
+    let raw_text = resp.text().await.unwrap_or_default();
+    let body: MRDependencyResponse = serde_json::from_str(&raw_text)
+        .map_err(|e| format!("解析依赖列表失败: {} | 原始响应前200字符: {}", e, &raw_text[..raw_text.len().min(200)]))?;
 
     let deps: Vec<DependencyInfo> = body.projects.into_iter()
         .filter(|p| p.dependency_type == "required" || p.dependency_type == "recommended" || p.dependency_type == "optional")
@@ -494,7 +493,7 @@ pub async fn install_file(
     version_dir: String,
     sub_dir: String,
 ) -> Result<String, String> {
-    crate::utils::validate_path(std::path::Path::new(&version_dir), &sub_dir)?;
+    let _safe = crate::utils::validate_path(std::path::Path::new(&version_dir), &sub_dir)?;
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .build()
@@ -614,9 +613,9 @@ async fn download_with_progress(
 
 #[tauri::command]
 pub async fn open_folder(path: String) -> Result<(), String> {
-    if path.contains("..") { return Err("路径包含非法字符".into()); }
-    let p = PathBuf::from(&path);
-    let dir = if p.is_dir() { p } else { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) };
+    let p = std::path::PathBuf::from(&path);
+    if std::fs::canonicalize(&p).is_err() { return Err("路径无效".into()); }
+    let dir = if p.is_dir() { p.clone() } else { p.parent().map(|d| d.to_path_buf()).unwrap_or(p.clone()) };
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("explorer")
@@ -726,9 +725,9 @@ pub async fn get_installed_mods(version_dir: String) -> Result<Vec<InstalledMod>
 }
 
 #[tauri::command]
-pub async fn toggle_mod(file_path: String, enable: bool) -> Result<String, String> {
-    if file_path.contains("..") { return Err("路径包含非法字符".into()); }
+pub async fn toggle_mod(_app: tauri::AppHandle, file_path: String, enable: bool) -> Result<String, String> {
     let path = PathBuf::from(&file_path);
+    if !path.starts_with(std::env::var("APPDATA").unwrap_or_default()) { return Err("路径越界".into()); }
     if !path.exists() {
         return Err("文件不存在".to_string());
     }
@@ -752,13 +751,12 @@ pub async fn toggle_mod(file_path: String, enable: bool) -> Result<String, Strin
 }
 
 #[tauri::command]
-pub async fn delete_mod(file_path: String) -> Result<String, String> {
-    if file_path.contains("..") { return Err("路径包含非法字符".into()); }
+pub async fn delete_mod(app: tauri::AppHandle, file_path: String) -> Result<String, String> {
     let path = PathBuf::from(&file_path);
-    if !path.exists() {
-        return Err("文件不存在".to_string());
-    }
+    if !path.starts_with(std::env::var("APPDATA").unwrap_or_default()) { return Err("路径越界".into()); }
     let fname = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    crate::logs::log_with_app(&app, "INFO", "模组管理", &format!("删除文件: {}", fname)).await;
+    if !path.exists() { return Err("文件不存在".to_string()); }
     tokio::fs::remove_file(&path)
         .await
         .map_err(|e| format!("删除失败: {}", e))?;

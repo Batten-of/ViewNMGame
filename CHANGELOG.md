@@ -2,6 +2,54 @@
 
 ---
 
+## v0.2.0.1 — V-Link 联机 + 崩溃分析 + 企业日志 `2026-06-01`
+
+### V-Link 联机 (NEW)
+- 随机昵称系统（6 位字母数字，首次生成后不可更改）
+- 创建/加入联机房间（支持短码 + 昵称反向搜索 + 密码保护）
+- WebSocket 中继隧道（Cloudflare Worker Durable Objects → 降级为 Worker 内置 WS）
+- TCP 双向桥（MC 局域网端口 ↔ Worker 中继 ↔ 本地端口映射）
+- 房间卡片 UI（三态：等待加入/已连接/联机中）
+- 跨会话恢复（退出 App 重开自动恢复上次房间）
+- 独立于其他模块，不干扰单机功能
+
+### 崩溃自动分析
+- 支持 8 种 Fabric/Forge 错误模式自动识别
+- 解析 `game.log` 中的 Incompatible mods、missing dependency、outdated loader、mix-in 错误等
+- 崩溃弹窗展示具体冲突原因和建议解决方案
+- `game-exited` 事件携带 `version_id` 精确定位日志文件
+
+### 企业级日志系统
+- 基于 tracing 生态重构（tracing-subscriber + tracing-appender）
+- JSON 结构化日志 + 终端彩色输出（开发环境自动启用）
+- 每日轮转文件 `viewnm.{date}.log`
+- 平台日志六维表单展示（时间戳/级别/模块/调用链/事件描述/上下文）
+- 开发/生产模式切换 + 级别筛选 + 搜索
+- 所有 toast 弹框自动记录到日志
+- 全局 Vue / Promise 错误捕获
+
+### 体验优化
+- ContentBrowser 下载进度条（安装中显示进度百分比 + MB）
+- ContentBrowser 已安装标记（已装灰色 "✓"）
+- 推荐横幅改为跳转 App 内模组详情页（避免版本冲突）
+- 首页快速启动使用 per-version JDK 映射
+- JDK 检测缓存（1 小时内不重复扫描）
+- 搜索框可用（移除 readonly）
+- 404 路由 → 首页
+- QQ 反馈群横幅 + 复制群号
+
+### 安全加固
+- 路径穿越统一使用 canonicalize 标准化检查
+- `unsafe transmute` → `as` 类型安全转换
+- `parts[0]` panic → `first()` / `get()` 安全访问
+- 配置保存原子化（write-tmp-then-rename）
+- Worker 限流（1min/20 次）
+
+### 修复
+- NeoForge `detectLoader` + `extractGameVersion` 支持
+- 版本匹配归一化（1.21.11 → 1.21）
+- 旧日志格式兼容解析
+
 ## v0.2.0 — 性能优化与架构升级 `2026-06-01`
 
 ### JVM 调优引擎重写

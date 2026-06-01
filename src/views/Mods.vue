@@ -1,8 +1,12 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/index";
+
+const route = useRoute();
+const router = useRouter();
 import {
   MagnifyingGlassIcon, ArrowDownTrayIcon, ArrowPathIcon,
   CubeIcon, FolderOpenIcon, TrashIcon,
@@ -95,7 +99,9 @@ const pageButtons = computed(() => {
   return pages;
 });
 
+let _reqSeq = 0; // 请求去重序号
 async function fetchPage(page) {
+  const seq = ++_reqSeq;
   localPage.value = page;
   loadingOnline.value = true;
   try {
@@ -109,10 +115,9 @@ async function fetchPage(page) {
       sort: sortBy.value || "downloads",
       offset: (page - 1) * PAGE_LIMIT,
     });
-    modResults.value = resp.results || [];
-    totalCount.value = resp.total_count || 0;
-  } catch (e) { store.toastError("搜索模组失败: " + e); modResults.value = []; }
-  finally { loadingOnline.value = false; }
+    if (seq === _reqSeq) { modResults.value = resp.results || []; totalCount.value = resp.total_count || 0; }
+  } catch (e) { if (seq === _reqSeq) { store.toastError("搜索模组失败: " + e); modResults.value = []; } }
+  finally { if (seq === _reqSeq) loadingOnline.value = false; }
 }
 
 function toggleCategory(slug) {
@@ -285,6 +290,12 @@ async function openModsFolder(versionName) {
 onMounted(async () => {
   await loadInstalledVersions();
   await fetchPage(1);
+  // 从推荐横幅跳转过来的：自动打开模组详情
+  const qModId = route.query.modId;
+  if (qModId) {
+    viewModDetail({ id: qModId, name: route.query.modName || qModId, logo_url: null, summary: "", author: "", downloads_count: 0, categories_list: [], latest_version: "" });
+    router.replace({ query: {} }); // 清除 query 避免重复触发
+  }
   unlistenProgress = await listen("mod-install-progress", (event) => {
     const eid = event.payload.id;
     if (eid === installingModId.value || eid === installingVersionId.value) {

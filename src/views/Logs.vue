@@ -1,226 +1,172 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, onMounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { TrashIcon, DocumentTextIcon, PlayIcon } from "@heroicons/vue/24/outline";
+import { TrashIcon, MagnifyingGlassIcon } from "@heroicons/vue/24/outline";
 import { useAppStore } from "../stores/index.js";
 
 const store = useAppStore();
 const tab = ref("platform");
-const appDir = ref("");
 const installDir = ref("");
+const installedVersions = ref([]);
 
 // ===== 平台日志 =====
 const logDates = ref([]);
 const loadingDates = ref(true);
 const selectedDate = ref("");
-const logEntries = ref([]);
-const loadingEntries = ref(false);
+const platformEntries = ref([]);
+const loadingPlatform = ref(false);
+const devMode = ref(true); // 开发环境默认显示 DEBUG
 const filterLevel = ref("");
-
-const levelColors = {
-  ERROR: "#ef4444", WARN: "#eab308", INFO: "#3b82f6", DEBUG: "#6b7280",
-};
-
-const LOG_PAGE_SIZE = 20;
-const logPage = ref(1);
-
-const filteredEntries = computed(() => {
-  if (!filterLevel.value) return logEntries.value;
-  return logEntries.value.filter((e) => e.level === filterLevel.value);
-});
-
-const totalLogPages = computed(() => Math.max(1, Math.ceil(filteredEntries.value.length / LOG_PAGE_SIZE)));
-const paginatedEntries = computed(() => {
-  const start = (logPage.value - 1) * LOG_PAGE_SIZE;
-  return filteredEntries.value.slice(start, start + LOG_PAGE_SIZE);
-});
-
-async function loadDates() {
-  try {
-    loadingDates.value = true;
-    logDates.value = await invoke("get_log_dates", { appDir: appDir.value });
-  } catch (e) {
-    store.toastError("加载日志日期失败: " + e);
-  } finally {
-    loadingDates.value = false;
-  }
-}
-
-async function selectDate(date) {
-  selectedDate.value = date;
-  logPage.value = 1;
-  try {
-    loadingEntries.value = true;
-    logEntries.value = await invoke("get_log_entries", { appDir: appDir.value, date });
-  } catch (e) {
-    store.toastError("加载日志条目失败: " + e);
-    logEntries.value = [];
-  } finally {
-    loadingEntries.value = false;
-  }
-}
-
-async function clearPlatform() {
-  if (!confirm("确定清除所有平台日志？")) return;
-  try {
-    await invoke("clear_logs", { appDir: appDir.value, date: null });
-    logDates.value = [];
-    logEntries.value = [];
-    store.toastSuccess("平台日志已清除");
-  } catch (e) {
-    store.toastError("清除日志失败: " + e);
-  }
-}
+const filterModule = ref("");
+const searchText = ref("");
+const detailEntry = ref(null);
 
 // ===== 游戏日志 =====
-const installedVersions = ref([]);
-const loadingVersions = ref(true);
-const selectedGameVer = ref("");
+const selectedGameVersion = ref("");
 const gameLogContent = ref("");
 const loadingGameLog = ref(false);
 
-async function loadGameVersions() {
+const levelColor = (lv) => ({ FATAL:"#fff", ERROR:"#ef4444", WARN:"#f59e0b", INFO:"#22c55e", DEBUG:"#6b7280" }[lv?.toUpperCase()]||"#fff");
+const levelBg = (lv) => ({ FATAL:"#ef4444", ERROR:"#ef444422", WARN:"#f59e0b22", INFO:"#22c55e22", DEBUG:"#6b728022" }[lv?.toUpperCase()]||"transparent");
+
+async function loadDates() {
+  loadingDates.value = true;
+  try { logDates.value = await invoke("get_log_dates"); if (logDates.value.length && !selectedDate.value) selectedDate.value = logDates.value[0]; }
+  catch (_) { logDates.value = []; }
+  finally { loadingDates.value = false; }
+}
+async function loadPlatformLogs() {
+  if (!selectedDate.value) return;
+  loadingPlatform.value = true;
+  try {
+    const r = await invoke("query_logs", { date: selectedDate.value, query: { level: filterLevel.value||null, module: filterModule.value||null, search: searchText.value||null, limit: 500, devMode: devMode.value } });
+    platformEntries.value = (r || []).reverse(); // 最新在前
+  } catch (_) { platformEntries.value = []; }
+  finally { loadingPlatform.value = false; }
+}
+async function clearLogs() {
+  if (!confirm(`清除 ${selectedDate.value||'所有'} 日志？`)) return;
+  try { await invoke("clear_logs", { date: selectedDate.value||null }); store.toastSuccess("已清除"); platformEntries.value=[]; await loadDates(); }
+  catch(e) { store.toastError("清除失败: "+e); }
+}
+function showDetail(entry) { detailEntry.value = detailEntry.value === entry ? null : entry; }
+
+// 游戏日志：自动加载已安装版本
+async function loadInstalledVersions() {
   try {
     installDir.value = await invoke("get_default_install_dir");
-    const items = await invoke("get_downloaded_items", { installDir: installDir.value });
-    installedVersions.value = items;
-    if (items.length > 0) selectedGameVer.value = items[0].name;
-  } catch (e) {
-    store.toastError("加载已安装版本失败: " + e);
-  } finally {
-    loadingVersions.value = false;
-  }
+    installedVersions.value = await invoke("get_downloaded_items", { installDir: installDir.value });
+  } catch (_) { installedVersions.value = []; }
+}
+async function readGameLog() {
+  if (!selectedGameVersion.value) return;
+  loadingGameLog.value = true;
+  try {
+    const vd = installDir.value + "/MC_versions/" + selectedGameVersion.value;
+    const text = await invoke("get_game_log", { installDir: installDir.value, versionId: selectedGameVersion.value });
+    gameLogContent.value = text || "日志文件为空";
+  } catch(e) { store.toastError("读取失败: "+e); gameLogContent.value = ""; }
+  finally { loadingGameLog.value = false; }
 }
 
-async function loadGameLog() {
-  if (!selectedGameVer.value) return;
-  try {
-    loadingGameLog.value = true;
-    gameLogContent.value = await invoke("get_game_log", {
-      installDir: installDir.value,
-      versionId: selectedGameVer.value,
-    });
-  } catch (e) {
-    store.toastError("读取游戏日志失败: " + e);
-    gameLogContent.value = "读取失败";
-  } finally {
-    loadingGameLog.value = false;
-  }
-}
+// 切换 Tab 时自动加载
+watch(tab, (v) => { if (v === "platform") loadPlatformLogs(); else loadInstalledVersions(); });
 
 onMounted(async () => {
-  try {
-    appDir.value = await invoke("get_default_install_dir");
-    await loadDates();
-    if (logDates.value.length > 0) await selectDate(logDates.value[0].date);
-    await loadGameVersions();
-  } catch (e) {
-    store.toastError("初始化日志页面失败: " + e);
-  }
+  await loadDates();
+  await loadPlatformLogs();
+  try { installDir.value = await invoke("get_default_install_dir"); } catch(_) {}
 });
 </script>
 
 <template>
-  <div class="p-6 space-y-4">
-    <!-- Tabs -->
-    <div class="flex gap-1 rounded-lg p-1" :style="{ background: 'var(--bg-secondary)' }">
-      <button class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-all"
-        :style="tab === 'platform' ? { background: 'var(--accent-600)', color: '#fff' } : { color: 'var(--text-muted)' }"
-        @click="tab = 'platform'">平台日志</button>
-      <button class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-all"
-        :style="tab === 'game' ? { background: 'var(--accent-600)', color: '#fff' } : { color: 'var(--text-muted)' }"
-        @click="tab = 'game'">游戏日志</button>
+  <div class="flex h-full flex-col p-6">
+    <div class="flex gap-1 rounded-lg bg-surface p-1 mb-4">
+      <button class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-all" :class="tab==='platform'?'bg-accent-600 text-heading':'text-faded'" @click="tab='platform'">平台日志</button>
+      <button class="flex-1 rounded-md px-4 py-2 text-sm font-medium transition-all" :class="tab==='game'?'bg-accent-600 text-heading':'text-faded'" @click="tab='game'">游戏日志</button>
     </div>
 
-    <!-- ===== 平台日志 ===== -->
-    <div v-if="tab === 'platform'" class="flex gap-4">
-      <div class="w-36 flex-shrink-0 space-y-1">
-        <div v-if="loadingDates" class="text-center text-sm py-4" :style="{ color: 'var(--text-muted)' }">加载中...</div>
-        <template v-else>
-          <div v-for="d in logDates" :key="d.date"
-            class="cursor-pointer rounded-lg px-3 py-2 text-sm transition-all"
-            :style="selectedDate === d.date ? { background: 'var(--accent-600)', color: '#fff' } : { background: 'var(--bg-secondary)', color: 'var(--text-muted)' }"
-            @click="selectDate(d.date)">
-            {{ d.date }}
-          </div>
-          <button class="w-full rounded-lg px-3 py-1.5 text-xs transition-all active:scale-95"
-            :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-            @click="clearPlatform">清除日志</button>
-          <div v-if="!logDates.length" class="text-center text-sm py-4" :style="{ color: 'var(--text-muted)' }">
-            暂无日志记录
-          </div>
-        </template>
+    <!-- 平台日志 -->
+    <div v-if="tab==='platform'" class="flex-1 flex flex-col overflow-hidden">
+      <div class="flex flex-wrap items-center gap-2 mb-3">
+        <select v-model="selectedDate" @change="loadPlatformLogs" class="rounded-lg bg-elevated text-heading px-3 py-1.5 text-sm outline-none">
+          <option value="" disabled>选择日期</option>
+          <option v-for="d in logDates" :key="d" :value="d">{{ d }}</option>
+        </select>
+        <select v-model="filterLevel" @change="loadPlatformLogs" class="rounded-lg bg-elevated text-heading px-2 py-1.5 text-xs outline-none">
+          <option value="">全部级别</option><option value="FATAL">FATAL</option><option value="ERROR">ERROR</option><option value="WARN">WARN</option><option value="INFO">INFO</option><option value="DEBUG" v-if="devMode">DEBUG</option>
+        </select>
+        <button class="rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-95" :style="{ background:devMode?'#f59e0b':'var(--bg-tertiary)', color:devMode?'#000':'var(--text-muted)' }" @click="devMode=!devMode; loadPlatformLogs()">🛠 开发日志</button>
+        <div class="relative flex-1 min-w-[140px]">
+          <MagnifyingGlassIcon class="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faded"/>
+          <input v-model="searchText" placeholder="搜索..." @keyup.enter="loadPlatformLogs" class="w-full rounded-lg bg-elevated text-heading placeholder:text-faded pl-7 pr-3 py-1.5 text-xs outline-none"/>
+        </div>
+        <button @click="clearLogs" class="rounded-lg bg-err/20 px-3 py-1.5 text-xs text-err transition-all active:scale-95">清空</button>
+        <button @click="loadPlatformLogs" class="rounded-lg bg-accent-600 px-3 py-1.5 text-xs text-heading transition-all active:scale-95">刷新</button>
       </div>
-      <div class="flex-1 space-y-1 max-h-[calc(100vh-200px)] overflow-y-auto">
-        <div v-if="!selectedDate" class="flex h-40 items-center justify-center" :style="{ color: 'var(--text-muted)' }">请选择日期</div>
-        <template v-else>
-          <div class="mb-2 flex items-center gap-2">
-            <select v-model="filterLevel" class="rounded px-2 py-1 text-xs outline-none"
-              :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }">
-              <option value="">全部类型</option>
-              <option value="ERROR">ERROR</option>
-              <option value="WARN">WARN</option>
-              <option value="INFO">INFO</option>
-              <option value="DEBUG">DEBUG</option>
-            </select>
-          </div>
-          <div v-if="loadingEntries" class="flex items-center justify-center py-10" :style="{ color: 'var(--text-muted)' }">加载中...</div>
-          <template v-else>
-            <div class="text-xs mb-1" :style="{ color: 'var(--text-muted)' }">
-              共 {{ filteredEntries.length }} 条，第 {{ logPage }}/{{ totalLogPages }} 页
-            </div>
-            <div v-for="(entry, idx) in paginatedEntries" :key="idx"
-              class="cursor-pointer rounded px-3 py-1.5 font-mono text-xs transition-all hover:opacity-80"
-              :style="{ background: 'var(--bg-secondary)' }"
-              @click="navigator.clipboard.writeText(`[${entry.time}] [${entry.level}] [${entry.module}] ${entry.message}`)">
-              <span :style="{ color: 'var(--text-muted)' }">{{ entry.time }}</span>
-              <span class="ml-2 inline-block rounded px-1.5 py-0.5 text-xs font-medium"
-                :style="{ background: (levelColors[entry.level] || '#6b7280') + '33', color: levelColors[entry.level] || '#6b7280' }">{{ entry.level }}</span>
-              <span class="ml-2" :style="{ color: 'var(--text-muted)' }">{{ entry.module }}</span>
-              <span class="ml-2" :style="{ color: 'var(--text-primary)' }">{{ entry.message }}</span>
-            </div>
-            <div v-if="filteredEntries.length === 0" class="text-center py-10 text-sm" :style="{ color: 'var(--text-muted)' }">暂无日志条目</div>
-            <!-- 分页 -->
-            <div v-if="totalLogPages > 1" class="flex items-center justify-center gap-1 pt-2">
-              <button class="rounded px-2 py-1 text-xs transition-all active:scale-90"
-                :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }"
-                :disabled="logPage <= 1" @click="logPage = 1">首页</button>
-              <button class="rounded px-2 py-1 text-xs transition-all active:scale-90"
-                :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }"
-                :disabled="logPage <= 1" @click="logPage--">上一页</button>
-              <span class="text-xs px-1" :style="{ color: 'var(--text-muted)' }">{{ logPage }} / {{ totalLogPages }}</span>
-              <button class="rounded px-2 py-1 text-xs transition-all active:scale-90"
-                :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }"
-                :disabled="logPage >= totalLogPages" @click="logPage++">下一页</button>
-              <button class="rounded px-2 py-1 text-xs transition-all active:scale-90"
-                :style="{ background: 'var(--bg-secondary)', color: 'var(--text-muted)' }"
-                :disabled="logPage >= totalLogPages" @click="logPage = totalLogPages">末页</button>
-            </div>
-          </template>
-        </template>
+
+      <div class="flex-1 overflow-auto rounded-xl border border-edge">
+        <div v-if="loadingDates" class="flex justify-center py-12"><div class="h-6 w-6 animate-spin rounded-full border-2 border-elevated" style="border-top-color:var(--accent-500)"></div></div>
+        <div v-else-if="!selectedDate" class="p-8 text-center text-sm text-faded">选择日期查看日志</div>
+        <div v-else-if="loadingPlatform" class="flex justify-center py-12"><div class="h-6 w-6 animate-spin rounded-full border-2 border-elevated" style="border-top-color:var(--accent-500)"></div></div>
+        <div v-else-if="!platformEntries.length" class="p-8 text-center text-sm text-faded">暂无日志</div>
+        <table v-else class="w-full text-xs">
+          <thead class="sticky top-0 z-10" style="background:var(--bg-secondary)">
+            <tr class="border-b border-edge">
+              <th class="px-3 py-2 text-left text-faded font-medium w-[100px]">时间</th>
+              <th class="px-3 py-2 text-left text-faded font-medium w-[52px]">级别</th>
+              <th class="px-3 py-2 text-left text-faded font-medium w-[72px]">模块</th>
+              <th class="px-3 py-2 text-left text-faded font-medium w-[88px]">调用链</th>
+              <th class="px-3 py-2 text-left text-faded font-medium">事件描述</th>
+              <th class="px-3 py-2 text-left text-faded font-medium w-[24px]"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-edge">
+            <template v-for="(e,i) in platformEntries" :key="i">
+              <tr class="cursor-pointer hover:opacity-90" :style="{ background: i%2===0?'transparent':'var(--bg-tertiary)'+'33' }" @click="showDetail(e)">
+                <td class="px-3 py-1.5 text-faded font-mono whitespace-nowrap">{{ (e.timestamp ? new Date(e.timestamp).toLocaleString('zh-CN', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '') }}</td>
+                <td class="px-3 py-1.5"><span class="rounded px-1.5 py-0.5 text-[10px] font-bold" :style="{ background:levelBg(e.level), color:levelColor(e.level) }">{{ e.level }}</span></td>
+                <td class="px-3 py-1.5 text-accent-400 font-medium">{{ e.module }}</td>
+                <td class="px-3 py-1.5 text-faded font-mono text-[10px] max-w-[88px] truncate">{{ e.trace_id||'-' }}</td>
+                <td class="px-3 py-1.5 text-heading">{{ e.message }}</td>
+                <td class="px-3 py-1.5 text-faded">{{ detailEntry===e?'▲':'▶' }}</td>
+              </tr>
+              <tr v-if="detailEntry===e" class="bg-surface">
+                <td colspan="6" class="px-4 py-3">
+                  <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                    <div><span class="text-faded">时间戳：</span><span class="text-heading font-mono">{{ e.timestamp }}</span></div>
+                    <div><span class="text-faded">级别：</span><span :style="{color:levelColor(e.level)}">{{ e.level }}</span></div>
+                    <div><span class="text-faded">来源模块：</span><span class="text-accent-400">{{ e.module }}</span></div>
+                    <div><span class="text-faded">调用链ID：</span><span class="text-heading font-mono">{{ e.trace_id||'-' }}</span></div>
+                    <div class="col-span-2"><span class="text-faded">事件描述：</span><span class="text-heading">{{ e.message }}</span></div>
+                    <div class="col-span-2 mt-1 p-2 rounded bg-elevated max-h-[200px] overflow-auto">
+                      <span class="text-faded text-[10px]">上下文：</span>
+                      <pre class="text-[10px] text-body mt-1 whitespace-pre-wrap">{{ e.context }}</pre>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
       </div>
+      <div class="mt-2 text-[10px] text-faded text-right">{{ platformEntries.length }} 条 / {{ selectedDate }} / {{ devMode?'含DEBUG':'生产模式' }}</div>
     </div>
 
-    <!-- ===== 游戏日志 ===== -->
-    <div v-else class="space-y-3">
-      <div class="flex items-center gap-3">
-        <span class="text-sm" :style="{ color: 'var(--text-secondary)' }">选择版本：</span>
-        <select v-model="selectedGameVer" class="rounded-lg px-3 py-2 text-sm outline-none min-w-[140px]"
-          :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }"
-          :disabled="loadingVersions"
-          @change="loadGameLog">
-          <option v-if="loadingVersions" value="">加载中...</option>
+    <!-- 游戏日志 -->
+    <div v-else class="flex-1 flex flex-col">
+      <div class="flex items-center gap-3 mb-3">
+        <span class="text-sm text-faded">选择游戏版本：</span>
+        <select v-model="selectedGameVersion" @change="readGameLog" class="rounded-lg bg-elevated text-heading px-3 py-1.5 text-sm outline-none min-w-[240px]">
+          <option value="" disabled>选择已安装版本</option>
           <option v-for="v in installedVersions" :key="v.name" :value="v.name">{{ v.name }}</option>
         </select>
-        <button class="rounded-lg px-3 py-2 text-sm text-white transition-all active:scale-95 disabled:opacity-50"
-          :style="{ background: 'var(--accent-600)' }"
-          :disabled="loadingGameLog"
-          @click="loadGameLog">
-          <DocumentTextIcon class="h-4 w-4 inline-block mr-1" />{{ loadingGameLog ? "加载中..." : "加载日志" }}
-        </button>
+        <button @click="readGameLog" :disabled="!selectedGameVersion" class="rounded-lg bg-accent-600 px-4 py-2 text-sm text-heading transition-all active:scale-95 disabled:opacity-50">加载</button>
       </div>
-      <pre class="rounded-xl p-4 text-xs font-mono leading-relaxed overflow-auto max-h-[60vh] whitespace-pre-wrap"
-        :style="{ background: '#0a0a0a', color: '#d4d4d4', border: '1px solid var(--border-color)' }">{{ gameLogContent || '选择版本后点击加载' }}</pre>
+      <div class="flex-1 overflow-auto rounded-xl border border-edge bg-surface p-4">
+        <div v-if="loadingGameLog" class="flex justify-center py-12"><div class="h-6 w-6 animate-spin rounded-full border-2 border-elevated" style="border-top-color:var(--accent-500)"></div></div>
+        <pre v-else class="text-xs text-body font-mono whitespace-pre-wrap">{{ gameLogContent || '选择版本并点击「加载」查看游戏日志' }}</pre>
+      </div>
     </div>
   </div>
 </template>

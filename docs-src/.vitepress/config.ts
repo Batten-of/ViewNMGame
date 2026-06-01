@@ -45,6 +45,7 @@ export default defineConfig({
         { text: "模组安装", link: "/features/mods" },
         { text: "光影与资源包", link: "/features/shaders" },
         { text: "智能推荐", link: "/features/recommend" },
+        { text: "V-Link 联机", link: "/features/vlink" },
       ],
     },
 

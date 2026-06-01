@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ViewNMGame",
-  "version": "0.2.0",
-  "identifier": "com.viewnmgame.app",
+  "version": "0.2.0.1",
+  "identifier": "com.tauri-app.viewgame",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

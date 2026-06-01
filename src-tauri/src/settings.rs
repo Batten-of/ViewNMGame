@@ -181,10 +181,10 @@ pub async fn get_config(app_dir: String) -> AppConfig {
 #[tauri::command]
 pub async fn save_config(app_dir: String, config: AppConfig) -> Result<(), String> {
     let config_path = PathBuf::from(&app_dir).join("config.json");
+    let tmp_path = PathBuf::from(&app_dir).join("config.json.tmp");
     let json = serde_json::to_string_pretty(&config)
         .map_err(|e| format!("序列化配置失败: {}", e))?;
-    tokio::fs::write(&config_path, &json)
-        .await
-        .map_err(|e| format!("保存配置失败: {}", e))?;
+    tokio::fs::write(&tmp_path, &json).await.map_err(|e| format!("保存失败: {}", e))?;
+    tokio::fs::rename(&tmp_path, &config_path).await.map_err(|e| format!("原子重命名失败: {}", e))?;
     Ok(())
 }

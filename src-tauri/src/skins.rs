@@ -96,9 +96,8 @@ pub async fn rename_skin(
     old_name: String,
     new_name: String,
 ) -> Result<String, String> {
-    if !new_name.ends_with(".png") {
-        return Err("新文件名必须以 .png 结尾".to_string());
-    }
+    if !new_name.ends_with(".png") { return Err("新文件名必须以 .png 结尾".to_string()); }
+    if new_name.contains("..") || new_name.contains('/') || new_name.contains('\\') || old_name.contains("..") { return Err("文件名包含非法字符".into()); }
 
     let skins_dir = PathBuf::from(&app_dir).join("skins");
     let old_path = skins_dir.join(&old_name);

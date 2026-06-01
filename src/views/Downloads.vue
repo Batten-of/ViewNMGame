@@ -84,9 +84,15 @@ async function repairVersion(name) {
 // ===== JDK 管理 =====
 const detectedJdks = ref([]);
 const versionJdkMap = ref({});
-async function detectJdks() {
+async function detectJdks(forceRefresh = false) {
+  // 缓存 1 小时内不重扫，除非强制刷新
+  if (!forceRefresh && store.jdkCache.data && Date.now() - store.jdkCache.time < 3600_000) {
+    detectedJdks.value = store.jdkCache.data;
+    return;
+  }
   try {
     detectedJdks.value = await invoke("detect_system_jdks");
+    store.jdkCache = { data: detectedJdks.value, time: Date.now() };
     const cfg = await invoke("get_config", { appDir: appDir.value });
     if (cfg.jdk_map) versionJdkMap.value = cfg.jdk_map;
   } catch (e) { store.toastError("检测 JDK 失败: " + e); }
@@ -357,7 +363,7 @@ onUnmounted(() => { if (unlisten) unlisten(); });
           </select>
           <button class="rounded px-2 py-1 text-xs transition-all active:scale-90 whitespace-nowrap"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-            @click="detectJdks" title="刷新检测系统 JDK">🔄 刷新</button>
+            @click="detectJdks(true)" title="刷新检测系统 JDK">🔄 刷新</button>
         </div>
       </div>
     </div>
@@ -446,7 +452,7 @@ onUnmounted(() => { if (unlisten) unlisten(); });
           </select>
           <button class="rounded px-2 py-1 text-xs transition-all active:scale-90 whitespace-nowrap"
             :style="{ background: 'var(--bg-tertiary)', color: 'var(--text-muted)' }"
-            @click="detectJdks" title="刷新检测系统 JDK">🔄 刷新</button>
+            @click="detectJdks(true)" title="刷新检测系统 JDK">🔄 刷新</button>
         </div>
       </div>
     </div>

@@ -3,8 +3,10 @@ use tauri::{AppHandle, Emitter};
 
 const USER_AGENT: &str = "ViewNMGame/1.0";
 
-// CurseForge Core API key — 社区启动器（PCL2/HMCL/Prism）共用的公开 key
-const CF_API_KEY: &str = "$2a$10$ablIdwsJ73CUb0QIHSy8o.BZQcIyvCqePYt0c4Ez.7B.pgw2I54A6";
+// CurseForge Core API key — 从环境变量或默认值读取
+fn cf_api_key() -> String {
+    std::env::var("CF_API_KEY").unwrap_or_else(|_| "$2a$10$ablIdwsJ73CUb0QIHSy8o.BZQcIyvCqePYt0c4Ez.7B.pgw2I54A6".into())
+}
 
 #[derive(serde::Serialize, Clone)]
 pub struct PackProgress {
@@ -157,7 +159,7 @@ async fn install_curseforge_pack(
             "https://api.curseforge.com/v1/mods/{}/files/{}",
             entry.project_id, entry.file_id
         );
-        match client.get(&url).header("x-api-key", CF_API_KEY).send().await {
+        match client.get(&url).header("x-api-key", &cf_api_key()).send().await {
             Ok(resp) => {
                 match resp.json::<serde_json::Value>().await {
                     Ok(json) => {
@@ -485,7 +487,7 @@ pub async fn install_pack_from_curseforge(
     let url = format!("https://api.curseforge.com/v1/mods/{}/files", project_id);
     let resp = client
         .get(&url)
-        .header("x-api-key", CF_API_KEY)
+        .header("x-api-key", &cf_api_key())
         .query(&[("pageSize", "10")])
         .send()
         .await

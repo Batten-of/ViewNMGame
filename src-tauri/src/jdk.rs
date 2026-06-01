@@ -2,6 +2,7 @@ use std::io::copy;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::Manager;
+// 日志已通过 log_with_app → tracing subscriber 统一管理
 
 const UA: &str = "viewgame/1.0";
 
@@ -257,7 +258,7 @@ async fn detect_system_jdks_inner(app: &tauri::AppHandle) -> Vec<DetectedJdk> {
 
     results.sort_by(|a, b| b.major.cmp(&a.major));
     let jdk_list: Vec<String> = results.iter().map(|j| format!("JDK{}({})", j.major, j.source)).collect();
-    crate::logs::log_with_app(app, "INFO", "JDK", &format!("检测到 {} 个 JDK: {}", results.len(), jdk_list.join(", "))).await;
+    crate::logs::log_with_app(app, "INFO", "JDK管理", &format!("检测到 {} 个 JDK | 列表: {}", results.len(), jdk_list.join(", "))).await;
     results
 }
 
@@ -281,13 +282,13 @@ pub async fn ensure_jdk_for_version(
     let jdks = detect_system_jdks_inner(&app).await;
     for j in &jdks {
         if j.major >= need {
-            crate::logs::log_with_app(&app, "INFO", "JDK", &format!("游戏 {} 选择 JDK{}: {} (来源: {})", game_version, j.major, j.version, j.source)).await;
+            crate::logs::log_with_app(&app, "INFO", "JDK管理", &format!("游戏 {} 选择 JDK{} | 版本: {} | 来源: {}", game_version, j.major, j.version, j.source)).await;
             return Ok(j.path.clone());
         }
     }
 
     // 自动下载并解压
-    crate::logs::log_with_app(&app, "INFO", "JDK", &format!("游戏 {} 需要 JDK{}，未检测到，自动安装", game_version, need)).await;
+    crate::logs::log_with_app(&app, "INFO", "JDK管理", &format!("游戏 {} 需要 JDK{} | 未检测到已安装版本，自动下载安装", game_version, need)).await;
     let (url, fname) = match need {
         21 => ("https://aka.ms/download-jdk/microsoft-jdk-21-windows-x64.zip".to_string(), "jdk21.zip".to_string()),
         17 => ("https://aka.ms/download-jdk/microsoft-jdk-17-windows-x64.zip".to_string(), "jdk17.zip".to_string()),
@@ -299,14 +300,14 @@ pub async fn ensure_jdk_for_version(
             let t = r.text().await.unwrap_or_else(|e| {
                 let app_clone = app.clone();
                 tokio::spawn(async move {
-                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK", &format!("读取 Adoptium API 响应失败: {}", e)).await;
+                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK管理", &format!("读取 Adoptium API 响应失败 | 原因: {}", e)).await;
                 });
                 String::new()
             });
             let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_else(|e| {
                 let app_clone = app.clone();
                 tokio::spawn(async move {
-                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK", &format!("解析 Adoptium API 响应失败: {}", e)).await;
+                    crate::logs::log_with_app(&app_clone, "ERROR", "JDK管理", &format!("解析 Adoptium API 响应失败 | 原因: {}", e)).await;
                 });
                 serde_json::Value::Null
             });
@@ -314,7 +315,7 @@ pub async fn ensure_jdk_for_version(
             let u = a.iter().find(|a| a.get("name").and_then(|n| n.as_str()).unwrap_or("").contains("x64_windows") && a.get("name").and_then(|n| n.as_str()).unwrap_or("").ends_with(".zip"))
                 .and_then(|a| a.get("browser_download_url").and_then(|u| u.as_str())).unwrap_or("").to_string();
             if u.is_empty() {
-                crate::logs::log_with_app(&app, "ERROR", "JDK", "未找到 Adoptium JDK 8 Windows x64 下载链接").await;
+                crate::logs::log_with_app(&app, "ERROR", "JDK管理", "未找到 Adoptium JDK 8 Windows x64 下载链接").await;
             }
             (u, "jdk8.zip".to_string())
         }
@@ -352,7 +353,7 @@ async fn install_downloaded_jdk_inner(app: &tauri::AppHandle, download_url: &str
     let java_exe = find_java(&extract_root);
     let final_path = match java_exe { Some(p) => { let s = p.to_string_lossy().to_string(); save_jdk_path(app, &s); s } None => extract_root.to_string_lossy().to_string() };
     let _ = std::fs::remove_file(&dest);
-    crate::logs::log_with_app(app, "INFO", "JDK", &format!("JDK 就绪: {}", final_path)).await;
+    crate::logs::log_with_app(app, "INFO", "JDK管理", &format!("JDK 就绪 | 路径: {}", final_path)).await;
     Ok(final_path)
 }
 
@@ -381,9 +382,9 @@ fn detect_java_version(java_path: &str) -> Result<String, String> {
 fn parse_major(ver_str: &str) -> i32 {
     if let Some(between) = ver_str.split('"').nth(1) {
         let parts: Vec<&str> = between.split('.').collect();
-        let first = parts[0].parse::<i32>().unwrap_or(0);
+        let first = parts.first().and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
         if first == 1 && parts.len() > 1 {
-            return parts[1].parse::<i32>().unwrap_or(0);
+            return parts.get(1).and_then(|s| s.parse::<i32>().ok()).unwrap_or(0);
         }
         return first;
     }

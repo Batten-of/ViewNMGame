@@ -26,6 +26,55 @@ const latestSnapshot = ref("");
 
 import { formatDownloads } from "../utils/format";
 
+// === 联机模块测试 (临时) ===
+const mpTestResult = ref("");
+const mpRoomCode = ref("");
+const mpMcPort = ref("25565");
+async function testMpPing() {
+  try {
+    const r = await invoke("mp_ping");
+    mpTestResult.value = "ping OK: " + r;
+  } catch (e) { mpTestResult.value = "ping FAIL: " + e; }
+}
+async function testCreateRoom() {
+  try {
+    const r = await invoke("create_room");
+    mpTestResult.value = JSON.stringify(r, null, 2);
+  } catch (e) { mpTestResult.value = "创建失败: " + e; }
+}
+async function testGetStatus() {
+  try {
+    const r = await invoke("get_room_status");
+    mpTestResult.value = JSON.stringify(r, null, 2);
+  } catch (e) { mpTestResult.value = "状态失败: " + e; }
+}
+async function testDestroy() {
+  try {
+    if (!mpTestResult.value) return;
+    let s;
+    try { s = JSON.parse(mpTestResult.value); } catch (_) { return; }
+    const r = await invoke("destroy_room", { roomId: s.room_id });
+    mpTestResult.value = JSON.stringify(r, null, 2);
+  } catch (e) { mpTestResult.value = "销毁失败: " + e; }
+}
+async function testJoinRoom() {
+  try {
+    const r = await invoke("join_room", { roomCode: mpRoomCode.value, password: null });
+    mpTestResult.value = JSON.stringify(r, null, 2);
+  } catch (e) { mpTestResult.value = "加入失败: " + e; }
+}
+async function testStartTunnel() {
+  try {
+    const state = JSON.parse(mpTestResult.value);
+    const role = state.role || "guest";
+    const roomId = state.room_id;
+    const port = parseInt(mpMcPort.value) || 25565;
+    const r = await invoke("start_game_tunnel", { role, roomId, port });
+    mpTestResult.value = JSON.stringify(r, null, 2);
+  } catch (e) { mpTestResult.value = "隧道失败: " + e; }
+}
+// ==============================
+
 const quickEntries = [
   { name: "游戏管理", path: "/games", icon: PuzzlePieceIcon, desc: "下载与管理游戏版本", color: "#3b82f6" },
   { name: "模组安装", path: "/mods", icon: CubeIcon, desc: "搜索并安装模组", color: "#22c55e" },
@@ -40,9 +89,10 @@ async function quickLaunch() {
   try {
     const installDir = await invoke("get_default_install_dir");
     const cfg = await invoke("get_config", { appDir: installDir });
+    const jdkPath = cfg.jdk_map?.[lastPlayedVersion.value] || cfg.java_path || "";
     const result = await invoke("launch_minecraft", {
       versionId: lastPlayedVersion.value, installDir,
-      javaPath: cfg.java_path || "", memoryMb: cfg.memory_mb || 2048,
+      javaPath: jdkPath, memoryMb: cfg.memory_mb || 2048,
       jvmArgs: cfg.jvm_args || "",
       launchPreset: cfg.launch_preset || "high_quality",
     });
@@ -271,6 +321,26 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- === 联机模块测试面板 (已迁移至 V-Link 页面) === -->
+    <div v-if="false" style="margin-top:24px;padding:16px;border-radius:12px;background:var(--bg-secondary);border:2px solid var(--accent-400)">
+      <h3 style="color:var(--accent-400);font-weight:bold;margin-bottom:12px">🔧 联机模块测试</h3>
+      <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center">
+        <button @click="testMpPing" style="padding:8px 16px;border-radius:8px;background:var(--success);color:#fff;border:none;cursor:pointer;font-weight:bold">Ping</button>
+        <button @click="testCreateRoom" style="padding:8px 16px;border-radius:8px;background:var(--accent-600);color:#fff;border:none;cursor:pointer">创建房间</button>
+        <button @click="testGetStatus" style="padding:8px 16px;border-radius:8px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);cursor:pointer">查询状态</button>
+        <button @click="testDestroy" style="padding:8px 16px;border-radius:8px;background:var(--danger);color:#fff;border:none;cursor:pointer">销毁房间</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center">
+        <span style="color:var(--text-muted);font-size:12px">房间码:</span>
+        <input v-model="mpRoomCode" placeholder="输入房间码" style="flex:1;max-width:150px;padding:6px 10px;border-radius:8px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);font-size:12px;outline:none"/>
+        <button @click="testJoinRoom" style="padding:8px 16px;border-radius:8px;background:#22c55e;color:#fff;border:none;cursor:pointer;font-weight:bold;font-size:12px">加入房间</button>
+        <span style="color:var(--text-muted);font-size:12px;margin-left:8px">MC端口:</span>
+        <input v-model="mpMcPort" placeholder="25565" style="width:70px;padding:6px 10px;border-radius:8px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);font-size:12px;outline:none"/>
+        <button @click="testStartTunnel" style="padding:8px 16px;border-radius:8px;background:var(--accent-500);color:#fff;border:none;cursor:pointer;font-weight:bold;font-size:12px">开始隧道</button>
+      </div>
+      <pre v-if="mpTestResult" style="padding:12px;border-radius:8px;background:var(--bg-tertiary);color:var(--text-primary);font-size:12px;overflow-x:auto;max-height:300px">{{ mpTestResult }}</pre>
     </div>
   </div>
 </template>

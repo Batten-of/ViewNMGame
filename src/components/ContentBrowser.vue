@@ -3,6 +3,7 @@ import { watch } from "vue";
 import { useContentBrowser } from "../composables/useContentBrowser";
 import RecommendBanner from "./RecommendBanner.vue";
 import { MagnifyingGlassIcon, ArrowDownTrayIcon } from "@heroicons/vue/24/outline";
+import Pagination from "./ui/Pagination.vue";
 
 const props = defineProps({
   projectType: { type: String, required: true },   // "shader" | "resourcepack"
@@ -22,12 +23,12 @@ const props = defineProps({
 const {
   installedVersions, targetVersion, installDir, activeTab,
   searchQuery, results, totalCount, loadingOnline,
-  installingId, showBanner, installedIdForBanner,
+  installingId, installProgress, showBanner, installedIdForBanner,
   installedFiles, loadingInstalled,
   loadInstalled, doSearch,
   install, toggleFile, deleteFile,
-  extractGameVersion, detectLoader, formatSize,
-  PAGE_SIZE,
+  extractGameVersion, detectLoader, formatSize, toMajorMinor,
+  PAGE_SIZE, localPage,
 } = useContentBrowser({
   projectType: props.projectType,
   subDir: props.subDir,
@@ -71,7 +72,7 @@ defineExpose({ loadInstalled });
         :installed-type="projectType"
         :installed-mod-id="installedIdForBanner"
         :loader="loader"
-        :game-version="extractGameVersion(targetVersion)"
+        :game-version="toMajorMinor(extractGameVersion(targetVersion))"
         :version-dir="installDir + '/MC_versions/' + targetVersion"
         @dismiss="showBanner = false"
       />
@@ -111,17 +112,32 @@ defineExpose({ loadInstalled });
               <p class="mt-2 text-xs line-clamp-2 text-faded/80">{{ item.summary }}</p>
             </div>
             <div class="px-4 pb-4">
-              <button
-                class="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium text-heading transition-all active:scale-95 disabled:opacity-50 bg-accent-600"
-                :disabled="installingId === item.id"
+              <div v-if="installingId === item.id" class="space-y-1">
+                <div class="h-1.5 rounded-full overflow-hidden bg-elevated">
+                  <div class="h-full rounded-full bg-accent-500 transition-all duration-200"
+                    :style="{ width: installProgress.total_bytes > 0 ? Math.min(100, (installProgress.downloaded_bytes / installProgress.total_bytes) * 100) + '%' : '30%' }"></div>
+                </div>
+                <div class="text-[10px] text-faded text-center">
+                  {{ installProgress.total_bytes > 0 ? (installProgress.downloaded_bytes / 1048576).toFixed(1) + ' MB' : '准备中...' }}
+                </div>
+              </div>
+              <button v-else-if="installedFiles.some(f => f.file_name.includes(item.name?.slice(0,8)) || f.file_name.includes(item.id))"
+                class="w-full rounded-lg py-2 text-xs font-medium text-heading/40 bg-surface cursor-not-allowed" disabled>
+                ✓ 已安装
+              </button>
+              <button v-else
+                class="w-full flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium text-heading transition-all active:scale-95 bg-accent-600"
                 @click="install(item)">
                 <ArrowDownTrayIcon class="h-3.5 w-3.5" />
-                {{ installingId === item.id ? '安装中...' : `安装至 ${targetVersion || '未选择'}` }}
+                安装至 {{ targetVersion || '未选择' }}
               </button>
             </div>
           </div>
         </div>
-        <div v-else class="rounded-xl bg-surface p-8 text-center text-sm space-y-1">
+        <Pagination v-if="results.length && totalCount > PAGE_SIZE"
+          :page="localPage" :total="Math.ceil(totalCount / PAGE_SIZE)"
+          @change="(p) => doSearch(p)" />
+        <div v-else-if="!results.length && !loadingOnline" class="rounded-xl bg-surface p-8 text-center text-sm space-y-1">
           <p class="text-faded">未找到匹配的内容</p>
           <p class="text-xs text-faded/70">试试修改搜索关键词</p>
         </div>

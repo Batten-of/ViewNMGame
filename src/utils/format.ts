@@ -19,6 +19,8 @@ export function extractGameVersion(name) {
   }
   const forgePos = name.indexOf("-forge-");
   if (forgePos >= 0) return name.slice(0, forgePos);
+  const neoPos = name.indexOf("-neoforge-");
+  if (neoPos >= 0) return name.slice(0, neoPos);
   return name;
 }
 
@@ -34,6 +36,7 @@ export function detectLoader(name) {
   if (name.startsWith("quilt-loader-")) return "quilt";
   if (name.includes("-forge-")) return "forge";
   if (name.includes("-neoforge-")) return "neoforge";
+  if (name.startsWith("neoforge-")) return "neoforge";
   return null;
 }
 

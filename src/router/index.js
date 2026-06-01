@@ -15,7 +15,9 @@ const routes = [
       { path: "shaders", name: "Shaders", component: () => import("../views/Shaders.vue") },
       { path: "resourcepacks", name: "Resourcepacks", component: () => import("../views/Resourcepacks.vue") },
       { path: "logs", name: "Logs", component: () => import("../views/Logs.vue") },
+      { path: "vlink", name: "VLink", component: () => import("../views/VLink.vue") },
       { path: "settings", name: "Settings", component: () => import("../views/Settings.vue") },
+      { path: ":pathMatch(.*)*", redirect: "/" }, // 404 → 首页
     ],
   },
 ];

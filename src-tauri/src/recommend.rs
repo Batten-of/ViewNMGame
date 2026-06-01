@@ -311,8 +311,7 @@ pub async fn get_recommendations(
         })
         .collect();
 
-    crate::logs::log_with_app(&app, "INFO", "Recommend",
-        &format!("为 {} 类型生成 {} 条推荐", installed_type, items.len())).await;
+    crate::logs::log_with_app(&app, "INFO", "推荐", &format!("为 {} 类型生成 {} 条推荐", installed_type, items.len())).await;
 
     Ok(items)
 }

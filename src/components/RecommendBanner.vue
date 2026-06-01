@@ -1,8 +1,10 @@
 <script setup>
 import { ref, onMounted } from "vue";
+import { useRouter } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowDownTrayIcon, XMarkIcon, LightBulbIcon } from "@heroicons/vue/24/outline";
-import { useAppStore } from "../stores/index";
+import { XMarkIcon, LightBulbIcon, MagnifyingGlassIcon } from "@heroicons/vue/24/outline";
+
+const router = useRouter();
 
 const props = defineProps({
   installedType: { type: String, required: true },
@@ -14,11 +16,9 @@ const props = defineProps({
 
 const emit = defineEmits(["dismiss"]);
 
-const store = useAppStore();
 const items = ref([]);
 const loading = ref(true);
 const visible = ref(true);
-const installingId = ref("");
 
 const storageKey = `rec_dismiss_${props.installedModId}`;
 
@@ -31,31 +31,12 @@ async function load() {
       loader: props.loader,
       gameVersion: props.gameVersion,
     });
-  } catch (_) {
-    items.value = [];
-  } finally {
-    loading.value = false;
-  }
+  } catch (_) { items.value = []; }
+  finally { loading.value = false; }
 }
 
-async function installOne(item) {
-  if (installingId.value) return;
-  installingId.value = item.project_id;
-  try {
-    await invoke("install_to_directory", {
-      modId: item.project_id,
-      gameVersionStr: props.gameVersion,
-      versionDir: props.versionDir,
-      subDir: "mods",
-      loader: props.loader,
-    });
-    store.toastSuccess(`已安装: ${item.title}`);
-    items.value = items.value.filter(i => i.project_id !== item.project_id);
-  } catch (e) {
-    store.toastError(`安装失败: ${e}`);
-  } finally {
-    installingId.value = "";
-  }
+function viewModDetail(item) {
+  router.push({ path: "/mods", query: { modId: item.project_id, modName: item.title } });
 }
 
 function dismiss() {
@@ -65,10 +46,7 @@ function dismiss() {
 }
 
 onMounted(() => {
-  if (localStorage.getItem(storageKey)) {
-    visible.value = false;
-    return;
-  }
+  if (localStorage.getItem(storageKey)) { visible.value = false; return; }
   load();
 });
 </script>
@@ -112,13 +90,12 @@ onMounted(() => {
           <p class="truncate text-xs" :style="{ color: 'var(--text-muted)' }">{{ item.description }}</p>
         </div>
         <button
-          class="rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-all active:scale-95 disabled:opacity-50 flex-shrink-0"
+          class="rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-all active:scale-95 flex-shrink-0"
           :style="{ background: 'var(--accent-600)' }"
-          :disabled="installingId === item.project_id"
-          @click="installOne(item)"
+          @click="viewModDetail(item)"
+          title="查看模组详情"
         >
-          <ArrowDownTrayIcon v-if="installingId !== item.project_id" class="h-3.5 w-3.5" />
-          {{ installingId === item.project_id ? '...' : '安装' }}
+          <MagnifyingGlassIcon class="h-3.5 w-3.5" />
         </button>
       </div>
     </div>

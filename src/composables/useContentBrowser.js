@@ -1,5 +1,6 @@
-import { ref, onMounted, watch } from "vue";
+import { ref, onMounted, onUnmounted, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useAppStore } from "../stores/index";
 import { extractGameVersion, detectLoader, toMajorMinor, formatSize } from "../utils/format";
 
@@ -36,6 +37,7 @@ export function useContentBrowser(opts) {
   const loadingInstalled = ref(false);
 
   const PAGE_SIZE = 20;
+  let _reqSeq = 0;
 
   async function loadVersions() {
     try {
@@ -57,6 +59,7 @@ export function useContentBrowser(opts) {
   }
 
   async function doSearch(page) {
+    const seq = ++_reqSeq;
     if (page) localPage.value = page;
     loadingOnline.value = true;
     try {
@@ -64,15 +67,13 @@ export function useContentBrowser(opts) {
         searchFilter: searchQuery.value.trim() || null,
         gameVersion: selectedGameVersion.value || null,
         projectType: opts.projectType,
-        categorySlug: null,
-        categorySlugs: null,
+        categorySlug: null, categorySlugs: null,
         loaderSlugs: selectedLoaders.value.length ? selectedLoaders.value : null,
         sort: null,
         offset: (localPage.value - 1) * PAGE_SIZE,
       });
-      results.value = resp.results || [];
-      totalCount.value = resp.total_count || 0;
-    } catch (e) { store.toastError("搜索失败: " + e); results.value = []; }
+      if (seq === _reqSeq) { results.value = resp.results || []; totalCount.value = resp.total_count || 0; }
+    } catch (e) { if (seq === _reqSeq) store.toastError("搜索失败: " + e); results.value = []; }
     finally { loadingOnline.value = false; }
   }
 
@@ -85,18 +86,15 @@ export function useContentBrowser(opts) {
   async function install(item) {
     if (!targetVersion.value) { store.toastError("请选择目标版本"); return; }
     installingId.value = item.id;
+    installedIdForBanner.value = item.id;
+    showBanner.value = true; // 立即显示推荐横幅，不等下载完成
     try {
       const vd = installDir.value + "/MC_versions/" + targetVersion.value;
       const result = await invoke("install_to_directory", {
-        modId: item.id,
-        gameVersionStr: extractGameVersion(targetVersion.value),
-        versionDir: vd,
-        subDir: opts.subDir,
-        loader: opts.loader,
+        modId: item.id, gameVersionStr: toMajorMinor(extractGameVersion(targetVersion.value)),
+        versionDir: vd, subDir: opts.subDir, loader: opts.loader,
       });
       store.toastSuccess(result);
-      installedIdForBanner.value = item.id;
-      showBanner.value = true;
       if (activeTab.value === "installed") await loadInstalled();
     } catch (e) { store.toastError("安装失败: " + e); }
     finally { installingId.value = ""; }
@@ -120,15 +118,24 @@ export function useContentBrowser(opts) {
   }
 
   onMounted(async () => { await loadVersions(); await doSearch(1); });
+  // 监听下载进度
+  const installProgress = ref({ downloaded_bytes: 0, total_bytes: 0, speed: 0 });
+  let unlistenProgress = null;
+  onMounted(() => {
+    listen("mod-install-progress", (event) => {
+      if (event.payload.id === installingId.value) installProgress.value = event.payload;
+    }).then(fn => unlistenProgress = fn);
+  });
+  onUnmounted(() => { if (unlistenProgress) unlistenProgress(); });
 
   return {
     installedVersions, targetVersion, installDir, activeTab,
     searchQuery, selectedGameVersion, selectedLoaders,
     results, totalCount, localPage, loadingOnline,
-    installingId, showBanner, installedIdForBanner,
+    installingId, installProgress, showBanner, installedIdForBanner,
     installedFiles, loadingInstalled,
     loadVersions, loadInstalled, doSearch,
-    install, toggleFile, deleteFile,
+    install, toggleFile, deleteFile, PAGE_SIZE,
     extractGameVersion, detectLoader, toMajorMinor, formatSize,
     PAGE_SIZE,
   };

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+// 日志已通过 log_with_app → tracing subscriber 统一管理
 use tauri::Emitter;
 
 static GAME_PID: Mutex<Option<u32>> = Mutex::new(None);
@@ -130,7 +131,7 @@ pub async fn launch_minecraft(
         let out = log_file.try_clone().ok();
         let err = log_file.try_clone().ok();
         if out.is_none() || err.is_none() {
-            crate::logs::log_with_app(&app, "WARN", "Launcher", "无法克隆游戏日志文件句柄，游戏输出将不写入文件").await;
+            crate::logs::log_with_app(&app, "WARN", "启动器", "无法克隆游戏日志文件句柄，游戏输出将不写入文件").await;
         }
         cmd.stdout(out.map(Stdio::from).unwrap_or(Stdio::null()))
            .stderr(err.map(Stdio::from).unwrap_or(Stdio::null()));
@@ -148,7 +149,7 @@ pub async fn launch_minecraft(
                 // ABOVE_NORMAL: 比普通进程高但不会抢占音频驱动
                 // HIGH 会在加载世界时抢音频线程导致爆音
                 unsafe {
-                    let handle = std::mem::transmute::<_, *mut std::ffi::c_void>(child.as_raw_handle());
+                    let handle: *mut std::ffi::c_void = child.as_raw_handle() as _;
                     const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x00008000;
                     extern "system" {
                         fn SetPriorityClass(handle: *mut std::ffi::c_void, priority: u32) -> i32;
@@ -159,6 +160,7 @@ pub async fn launch_minecraft(
 
             let app_clone = app.clone();
             let vid = version_id.clone();
+            let vid_for_log = vid.clone();
             let jvm_summary = jvm_args_vec.iter()
                 .filter(|a| a.starts_with("-Xm") || a.starts_with("-XX:+Use"))
                 .cloned()
@@ -169,22 +171,18 @@ pub async fn launch_minecraft(
                 let exit_code = match child.wait() {
                     Ok(status) => status.code().unwrap_or(-1),
                     Err(e) => {
-                        crate::logs::log_with_app(&app_clone, "ERROR", "Launcher", &format!("游戏进程等待失败: {}", e)).await;
+                        crate::logs::log_with_app(&app_clone, "ERROR", "启动器", &format!("游戏进程等待失败 | 原因: {}", e)).await;
                         -1
                     }
                 };
                 *game_pid_lock() = None;
-                let payload = serde_json::json!({ "exit_code": exit_code });
+                let payload = serde_json::json!({ "exit_code": exit_code, "version_id": vid });
                 if let Err(e) = app_clone.emit("game-exited", payload) {
-                    crate::logs::log_with_app(&app_clone, "ERROR", "Launcher", &format!("发送游戏退出事件失败: {}", e)).await;
+                    crate::logs::log_with_app(&app_clone, "ERROR", "启动器", &format!("发送游戏退出事件失败 | 原因: {}", e)).await;
                 }
-                crate::logs::log_with_app(&app_clone, "INFO", "Launcher",
-                    &format!("Minecraft 进程 {} 已退出, 退出码={}", pid, exit_code)).await;
+                crate::logs::log_with_app(&app_clone, "INFO", "启动器", &format!("Minecraft 进程已退出 | PID: {} | 退出码: {}", pid, exit_code)).await;
             });
-            crate::logs::log_with_app(&app, "INFO", "Launcher",
-                &format!("Minecraft {} 已启动, PID={}, Java={}, 内存={}MB, 预设={}, 屏幕={}x{}, GC={}",
-                    vid, pid, java_exe, memory_mb, preset.label(),
-                    screen.width, screen.height, jvm_summary)).await;
+            crate::logs::log_with_app(&app, "INFO", "启动器", &format!("Minecraft 已启动 | 版本: {} | PID: {} | Java: {} | 内存: {}MB | 预设: {} | 屏幕: {}x{} | GC: {}", vid_for_log, pid, java_exe, memory_mb, preset.label(), screen.width, screen.height, jvm_summary)).await;
             LaunchResult {
                 success: true,
                 message: format!("游戏已启动 (PID: {}, 预设: {}, {}x{})",
@@ -193,7 +191,7 @@ pub async fn launch_minecraft(
             }
         }
         Err(e) => {
-            crate::logs::log_with_app(&app, "ERROR", "Launcher", &format!("启动失败: {}", e)).await;
+            crate::logs::log_with_app(&app, "ERROR", "启动器", &format!("启动失败 | 原因: {}", e)).await;
             LaunchResult { success: false, message: format!("启动失败: {}", e), pid: None }
         }
     }
@@ -216,7 +214,7 @@ pub async fn stop_minecraft(app: tauri::AppHandle) -> LaunchResult {
                 .map(|o| o.status.success()).unwrap_or(false)
         };
         if !killed {
-            crate::logs::log_with_app(&app, "WARN", "Launcher", &format!("无法强制关闭游戏进程 PID={}", p)).await;
+            crate::logs::log_with_app(&app, "WARN", "启动器", &format!("无法强制关闭游戏进程 | PID: {}", p)).await;
         }
         if killed {
             return LaunchResult { success: true, message: format!("游戏进程 {} 已关闭", p), pid: None };
@@ -259,7 +257,7 @@ fn detect_java_version(java_path: &str) -> Option<i32> {
         if line.contains("version") {
             if let Some(ver_str) = line.split('"').nth(1) {
                 let parts: Vec<&str> = ver_str.split('.').collect();
-                let major = parts[0].parse::<i32>().ok()?;
+                let major = parts.first().and_then(|s| s.parse::<i32>().ok())?;
                 if major == 1 && parts.len() > 1 {
                     return parts[1].parse::<i32>().ok();
                 }
@@ -356,6 +354,11 @@ fn merge_json_inherit(mut child: serde_json::Value, parent: &serde_json::Value) 
 
 /// 递归解析 inheritsFrom 继承链，返回合并后的版本 JSON
 fn resolve_inherited_meta(child: serde_json::Value, install_dir: &str) -> serde_json::Value {
+    resolve_inherited_meta_depth(child, install_dir, 0)
+}
+
+fn resolve_inherited_meta_depth(child: serde_json::Value, install_dir: &str, depth: u32) -> serde_json::Value {
+    if depth > 10 { return child; } // 防止循环继承栈溢出
     let parent_id = match child.get("inheritsFrom").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
         None => return child,
@@ -375,7 +378,7 @@ fn resolve_inherited_meta(child: serde_json::Value, install_dir: &str) -> serde_
         Err(_) => return child,
     };
 
-    let parent_meta = resolve_inherited_meta(parent_meta, install_dir);
+    let parent_meta = resolve_inherited_meta_depth(parent_meta, install_dir, depth + 1);
     merge_json_inherit(child, &parent_meta)
 }
 

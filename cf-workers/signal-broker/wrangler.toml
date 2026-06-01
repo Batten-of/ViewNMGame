@@ -1,0 +1,9 @@
+name = "viewnm-signal"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[[kv_namespaces]]
+binding = "ROOMS"
+id = "e6a65483177749efb9b408d8c1247679"
+preview_id = "e6a65483177749efb9b408d8c1247679"
+

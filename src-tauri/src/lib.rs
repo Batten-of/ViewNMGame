@@ -1,17 +1,24 @@
+mod crash_analyzer;
 mod downloads;
 mod games;
 mod jdk;
 mod launcher;
 mod loaders;
+mod logging;
 mod logs;
 mod mods;
 mod network;
 mod optimize;
+mod mp_profile;
+mod mp_relay;
+mod mp_signaling;
+mod multiplayer;
 mod packs;
 mod recommend;
 mod settings;
 mod skins;
 mod utils;
+mod vlink;
 
 use tauri::Manager;
 
@@ -28,6 +35,13 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // 初始化企业级日志系统
+            let app_dir = app.path().app_data_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let logs_dir = format!("{}/logs", app_dir);
+            crate::logging::init(&logs_dir);
+
             let screen = crate::optimize::get_primary_screen(&app.handle());
             let scale = screen.scale_factor.max(1.0);
             let logical_w = (screen.width as f64 / scale) as u32;
@@ -70,8 +84,9 @@ pub fn run() {
             skins::reset_skin,
             packs::install_pack_from_zip,
             packs::install_pack_from_curseforge,
-            logs::get_log_dates,
-            logs::get_log_entries,
+            logging::get_log_dates,
+            logging::query_logs,
+            logging::get_log_detail,
             logs::clear_logs,
             logs::log_event,
             logs::get_game_log,
@@ -93,7 +108,24 @@ pub fn run() {
             loaders::install_forge,
             loaders::fetch_quilt_loaders,
             loaders::install_quilt_loader,
+            crash_analyzer::analyze_crash_log,
+            vlink::get_or_create_nickname,
+            vlink::save_vlink_session,
+            vlink::load_vlink_session,
+            vlink::clear_vlink_session,
             recommend::get_recommendations,
+            multiplayer::mp_ping,
+            multiplayer::create_room,
+            multiplayer::join_room,
+            multiplayer::leave_room,
+            multiplayer::destroy_room,
+            multiplayer::get_room_status,
+            multiplayer::get_member_list,
+            multiplayer::start_game_tunnel,
+            multiplayer::stop_game_tunnel,
+            mp_profile::create_mp_profile,
+            mp_profile::sync_mods,
+            mp_profile::get_mp_profile_status,
             exit_app,
         ])
         .run(tauri::generate_context!())
